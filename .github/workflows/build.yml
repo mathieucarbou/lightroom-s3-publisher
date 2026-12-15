@@ -61,14 +61,14 @@ jobs:
             > build/metadata/build-info.txt
 
       - name: Upload ZIP packages
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-zips
           path: build/package/lightroom-s3-publisher-*.zip
           if-no-files-found: error
 
       - name: Upload build metadata
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-metadata
           path: build/metadata/build-info.txt
@@ -149,7 +149,7 @@ jobs:
         run: sh scripts/package-zxp.sh "${PACKAGE_VERSION#v}" "${{ matrix.platform }}"
 
       - name: Upload signed ZXP
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-zxp-${{ matrix.platform }}
           path: build/zxp/lightroom-s3-publisher-${{ matrix.platform }}.zxp
