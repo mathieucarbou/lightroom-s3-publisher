@@ -12,7 +12,7 @@ if ! command -v zip >/dev/null 2>&1; then
 	exit 2
 fi
 build_dir="$root/build/package"
-bundle="$build_dir/Lightroom S3 Publisher.lrplugin"
+bundle="$build_dir/lightroom-s3-publisher.lrplugin"
 install_archive="$build_dir/lightroom-s3-publisher-$version.zip"
 dev_plugin_archive="$build_dir/lightroom-s3-publisher-$version-lrdevplugin.zip"
 dev_source_archive="$build_dir/lightroom-s3-publisher-$version-lrdev.zip"
@@ -31,7 +31,7 @@ sh "$root/scripts/minify-lua.sh" "$bundle"
 (
 	cd "$build_dir"
 	printf '%s\n' 'Creating the user-install ZIP...'
-	zip -qr "$install_archive" "Lightroom S3 Publisher.lrplugin" LICENSE README.md
+	zip -qr "$install_archive" "lightroom-s3-publisher.lrplugin" LICENSE README.md
 )
 
 dev_plugin_root="$build_dir/development-plugin"
