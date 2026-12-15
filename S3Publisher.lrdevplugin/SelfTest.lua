@@ -9,7 +9,7 @@ local function run()
 	assert(crypto.hmacSha256('key', 'The quick brown fox jumps over the lazy dog', true)
 		== 'f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8',
 		'HMAC-SHA256 test vector failed')
-	assert(Uri.encode('photos/\195\169t\195\169 10%.jpg', false) == 'photos/%C3%A9t%C3%A9%2010%25.jpg',
+	assert(Uri.encode('photos/été 10%.jpg', false) == 'photos/%C3%A9t%C3%A9%2010%25.jpg',
 		'S3 URI encoding test failed')
 	local payloadHash = crypto.sha256Hex('')
 	local authorization = SigV4.sign({

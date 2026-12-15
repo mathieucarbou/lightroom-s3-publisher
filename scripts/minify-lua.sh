@@ -14,7 +14,8 @@ directory=$1
 find "$directory" -type f -name '*.lua' -print | while IFS= read -r file; do
 	temp="$file.minified"
 	printf 'Minifying %s\n' "$file"
-	if ! luamin -f "$file" > "$temp"; then
+	if ! luamin -c < "$file" > "$temp"; then
+		cat "$temp" >&2
 		rm -f "$temp"
 		printf 'Lua minification failed for %s\n' "$file" >&2
 		exit 1
