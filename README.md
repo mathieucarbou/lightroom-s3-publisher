@@ -11,8 +11,11 @@ The repository contains a Lightroom Classic Publish Service with direct S3-compa
 ## Load in Lightroom Classic
 
 1. Open **File → Plug-in Manager**.
-2. Choose **Add** and select `S3Publisher.lrdevplugin` from this checkout.
-3. Confirm that Lightroom lists **Lightroom S3 Publisher** without a plug-in load error.
+2. From the repository root, build the local bundles with `make package VERSION=1.0.0`.
+3. Choose **Add** and select `build/package/development-plugin/S3Publisher.lrdevplugin`.
+4. Confirm that Lightroom lists **Lightroom S3 Publisher** without a plug-in load error.
+
+Lightroom requires plug-in toolkit scripts to be inside the plug-in bundle. The packaging script copies the pure Lua modules from `src/` into the generated bundle root for Lightroom's module loader.
 
 The Lightroom Classic SDK is optional local reference material. If installed, keep it under the ignored `SDK/` directory; development checks and packaging do not require it. Do not include Adobe SDK files in Git or release archives.
 

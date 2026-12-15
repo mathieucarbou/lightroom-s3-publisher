@@ -2,7 +2,7 @@
 
 ## Plug-in does not load
 
-Check Plug-in Manager for the file and line reported by Lightroom. Confirm that the selected directory is `S3Publisher.lrdevplugin` and that the plug-in folder contains `Info.lua`.
+Check Plug-in Manager for the file and line reported by Lightroom. Confirm that the selected directory is a generated `S3Publisher.lrdevplugin` bundle containing both `Info.lua` and `ProviderProfiles.lua` at its root. For development, load `build/package/development-plugin/S3Publisher.lrdevplugin`; the source directory `S3Publisher.lrdevplugin/` in the checkout is not a self-contained Lightroom bundle.
 
 ## Authentication fails
 

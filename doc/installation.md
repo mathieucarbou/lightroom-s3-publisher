@@ -9,11 +9,12 @@ The signed ZXP is also published there for Adobe submission. Once the plug-in is
 ## Development installation
 
 1. Clone this repository or download its source archive.
-2. In Lightroom Classic, choose **File → Plug-in Manager**.
-3. Click **Add** and select `S3Publisher.lrdevplugin`.
-4. Confirm the plug-in loads without an error.
+2. From the repository root, run `make package VERSION=1.0.0`.
+3. In Lightroom Classic, choose **File → Plug-in Manager**.
+4. Click **Add** and select `build/package/development-plugin/S3Publisher.lrdevplugin`.
+5. Confirm the plug-in loads without an error.
 
-The development ZIP contains the `.lrdevplugin` bundle and its associated Lua source. It is intended for development and debugging; end users should install the ZXP or the ZIP containing the `.lrplugin` bundle.
+The development ZIP contains a self-contained `.lrdevplugin` bundle with readable Lua modules at its root. It is intended for development and debugging; end users should install the ZXP or the ZIP containing the `.lrplugin` bundle.
 
 ## Requirements
 

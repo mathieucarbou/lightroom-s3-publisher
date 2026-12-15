@@ -12,7 +12,7 @@ This compiles project Lua files and runs unit cases, including the AWS SigV4 vec
 
 ## Lightroom iteration
 
-Load `S3Publisher.lrdevplugin` in Plug-in Manager. Lightroom's SDK calls, UI, HTTP transport, task scheduler, and secure password storage are only available inside Lightroom Classic.
+Run `make package VERSION=1.0.0`, then load `build/package/development-plugin/S3Publisher.lrdevplugin` in Plug-in Manager. Lightroom's SDK calls, UI, HTTP transport, task scheduler, and secure password storage are only available inside Lightroom Classic.
 
 Use **Library → Plug-in Extras → Lightroom S3 Publisher: Run Self-Test** to check the native SHA-256/HMAC implementation, URI encoding, and AWS SigV4 vector. Use **Test connection** in Publish Manager to verify bucket listing with the configured provider credentials.
 
@@ -27,10 +27,10 @@ Run `mkdocs build --strict` from the repository root to build the documentation 
 Run `make package VERSION=1.0.0` to create three ZIP artifacts in `build/package/`:
 
 - `lightroom-s3-publisher-1.0.0.zip`: manual installation; contains a minified `.lrplugin` bundle, README, and MIT `LICENSE`.
-- `lightroom-s3-publisher-1.0.0-lrdevplugin.zip`: unminified `.lrdevplugin` bundle and its sibling `src/` directory, ready to add in Plug-in Manager for development.
+- `lightroom-s3-publisher-1.0.0-lrdevplugin.zip`: unminified, self-contained `.lrdevplugin` bundle with the pure Lua modules copied to its root, ready to add in Plug-in Manager for development.
 - `lightroom-s3-publisher-1.0.0-lrdev.zip`: development source archive with the plug-in, source, tests, scripts, and documentation.
 
-Packaging requires Lua 5.1, `zip`, and the pinned `luamin` tool (`npm install --global luamin@1.0.4`). Only release bundles are minified; the checked-out and development ZIP source remains readable.
+Packaging requires `zip` and the pinned `luamin` tool (`npm install --global luamin@1.0.4`). Only the user-install bundle is minified; the generated development bundle remains readable. Lightroom resolves `require` modules from within the plug-in bundle, so packaging copies the pure Lua modules from `src/` to the bundle root.
 
 ## Signed ZXP packages
 

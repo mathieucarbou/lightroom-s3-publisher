@@ -4,7 +4,6 @@ return {
 
 	LrToolkitIdentifier = 'com.mathieucarbou.lightroom-s3-publisher',
 	LrPluginName = 'Lightroom S3 Publisher',
-	LrPluginInit = 'PluginInit.lua',
 	LrExportServiceProvider = {
 		title = 'S3 Compatible Storage',
 		file = 'ExportServiceProvider.lua',

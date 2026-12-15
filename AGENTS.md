@@ -37,7 +37,7 @@ Run the available tests and report what was actually verified versus what still 
 
 ## Repository layout and conventions
 
-- `S3Publisher.lrdevplugin/` is the loadable Lightroom development plug-in.
+- `S3Publisher.lrdevplugin/` contains the Lightroom adapter source. Run `make package VERSION=1.0.0` and load `build/package/development-plugin/S3Publisher.lrdevplugin/` in Lightroom; packaging copies pure Lua modules from `src/` to the generated bundle root because Lightroom resolves toolkit `require` modules from within the plug-in bundle.
 - Keep code that can run without Lightroom in `src/`; Lightroom SDK imports belong in the plug-in or adapter layer.
 - Keep `mkdocs.yml` and `requirements.txt` at the repository root; the documentation pages and theme assets live in `doc/`.
 - The public documentation URL is `https://mathieu.carbou.me/lightroom-s3-publisher/`; `mkdocs.yml` sets it as `site_url` and `.github/workflows/website.yml` deploys the site through GitHub Pages.
