@@ -133,7 +133,7 @@ local function formatError(err)
 				end
 			end
 			return 'S3 request failed with HTTP ' .. tostring(err.status)
-				.. (#details > 0 and (': ' .. table.concat(details, ' — ')) or '')
+				.. (#details > 0 and (': ' .. table.concat(details, ' \226\128\148 ')) or '')
 		end
 		return err.message or 'S3 network request failed'
 	end
