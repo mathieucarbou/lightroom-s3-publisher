@@ -34,7 +34,7 @@ jobs:
           test -n "$version" || { echo 'Could not determine package version' >&2; exit 1; }
           echo "value=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: leafo/gh-actions-lua@v10
+      - uses: leafo/gh-actions-lua@v13
         with:
           luaVersion: "5.1"
 
