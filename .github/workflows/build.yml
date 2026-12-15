@@ -74,7 +74,7 @@ jobs:
           path: build/metadata/build-info.txt
           if-no-files-found: error
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
 
@@ -114,7 +114,7 @@ jobs:
       - name: Install Lua minifier
         run: npm install --global luamin@1.0.4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
 
