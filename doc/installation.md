@@ -1,0 +1,28 @@
+# Installation
+
+## Install from a release
+
+Download the latest packages from [GitHub Releases](https://github.com/mathieucarbou/lightroom-s3-publisher/releases). The manual ZIP contains the `.lrplugin` folder; extract it and add that folder in **File → Plug-in Manager → Add**.
+
+The signed ZXP is also published there for Adobe submission. Once the plug-in is available in Adobe's catalog, users can install and update it through Creative Cloud Desktop. The ZXP's MXI manifest installs the `.lrplugin` bundle in Lightroom Classic's Modules folder.
+
+## Development installation
+
+1. Clone this repository or download its source archive.
+2. In Lightroom Classic, choose **File → Plug-in Manager**.
+3. Click **Add** and select `S3Publisher.lrdevplugin`.
+4. Confirm the plug-in loads without an error.
+
+The development ZIP contains the `.lrdevplugin` bundle and its associated Lua source. It is intended for development and debugging; end users should install the ZXP or the ZIP containing the `.lrplugin` bundle.
+
+## Requirements
+
+- Adobe Lightroom Classic with Publish Services support.
+- An S3-compatible bucket and credentials with object read, write, list, and delete permissions.
+- A public base URL or CDN URL if visitors need direct links to published images.
+
+The Adobe SDK is not required by plug-in users. The local SDK copy in this development checkout is not distributed.
+
+## Validation status
+
+The plugin implementation and automated core checks are in place, but the full Lightroom GUI workflow and live provider connections have not been verified in this environment. Validate it with a test catalog and a disposable bucket before publishing an archive you rely on.

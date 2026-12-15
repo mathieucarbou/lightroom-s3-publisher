@@ -1,0 +1,71 @@
+name: Release
+
+on:
+  workflow_run:
+    workflows: [Build]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    name: Publish successful version-tag build
+    if: >-
+      github.repository_owner == 'mathieucarbou' &&
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push' &&
+      startsWith(github.event.workflow_run.head_branch, 'v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download artifacts from the triggering Build run
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+          pattern: build-*
+          path: dist
+          merge-multiple: true
+
+      - name: Confirm this Build run came from a version tag
+        id: release-check
+        env:
+          TAG_NAME: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          if grep -Fxq 'ref_type=tag' dist/build-info.txt \
+            && grep -Fxq 'event_name=push' dist/build-info.txt \
+            && grep -Fxq "ref_name=$TAG_NAME" dist/build-info.txt; then
+            echo 'eligible=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'eligible=false' >> "$GITHUB_OUTPUT"
+            echo 'Skipping release: triggering Build run was not a version-tag push.'
+          fi
+
+      - name: Validate release assets
+        if: steps.release-check.outputs.eligible == 'true'
+        env:
+          TAG_NAME: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          version="${TAG_NAME#v}"
+          for asset in \
+            "lightroom-s3-publisher-${version}.zip" \
+            "lightroom-s3-publisher-${version}-lrdevplugin.zip" \
+            "lightroom-s3-publisher-${version}-lrdev.zip" \
+            lightroom-s3-publisher-macos.zxp \
+            lightroom-s3-publisher-windows.zxp; do
+            test -f "dist/$asset" || { echo "Missing release asset: $asset" >&2; exit 1; }
+          done
+
+      - name: Publish artifacts to GitHub Releases
+        if: steps.release-check.outputs.eligible == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" dist/*.zip dist/*.zxp --clobber
+          else
+            gh release create "$TAG_NAME" dist/*.zip dist/*.zxp --verify-tag --generate-notes
+          fi

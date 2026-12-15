@@ -1,0 +1,156 @@
+# yaml-language-server: $schema=https://json.schemastore.org/github-workflow.json
+
+name: Build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Check, package and document
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set package version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -n 's/^VERSION ?= //p' Makefile | head -n 1)
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          test -n "$version" || { echo 'Could not determine package version' >&2; exit 1; }
+          echo "value=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: leafo/gh-actions-lua@v10
+        with:
+          luaVersion: "5.1"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Lua minifier
+        run: npm install --global luamin@1.0.4
+
+      - name: Syntax and unit checks
+        run: sh scripts/check.sh
+
+      - name: Package install and development ZIPs
+        env:
+          PACKAGE_VERSION: ${{ steps.version.outputs.value }}
+        run: sh scripts/package.sh "$PACKAGE_VERSION"
+
+      - name: Record build ref for the release workflow
+        run: |
+          mkdir -p build/metadata
+          printf 'ref_type=%s\nref_name=%s\nevent_name=%s\n' \
+            "$GITHUB_REF_TYPE" "$GITHUB_REF_NAME" "$GITHUB_EVENT_NAME" \
+            > build/metadata/build-info.txt
+
+      - name: Upload ZIP packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-zips
+          path: build/package/lightroom-s3-publisher-*.zip
+          if-no-files-found: error
+
+      - name: Upload build metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-metadata
+          path: build/metadata/build-info.txt
+          if-no-files-found: error
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Build documentation
+        run: |
+          python -m pip install -r requirements.txt
+          mkdocs build --strict
+
+  build-zxp:
+    name: Build signed ZXP (${{ matrix.platform }})
+    if: github.repository_owner == 'mathieucarbou' && startsWith(github.ref, 'refs/tags/v')
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos
+            runner: macos-14
+          - platform: windows
+            runner: windows-2022
+    runs-on: ${{ matrix.runner }}
+    env:
+      ZXP_CERTIFICATE_BASE64: ${{ secrets.ZXP_CERTIFICATE_BASE64 }}
+      ZXP_CERTIFICATE_PASSWORD: ${{ secrets.ZXP_CERTIFICATE_PASSWORD }}
+      ZXP_CERTIFICATE_PATH: build/signing.p12
+      ZXPSIGNCMD: build/tools/ZXPSignCmd${{ matrix.platform == 'windows' && '.exe' || '' }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Lua minifier
+        run: npm install --global luamin@1.0.4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+
+      - name: Download Adobe ZXPSignCmd for macOS
+        if: matrix.platform == 'macos'
+        run: |
+          mkdir -p build/tools
+          curl --fail --location --silent --show-error \
+            https://raw.githubusercontent.com/Adobe-CEP/CEP-Resources/master/ZXPSignCMD/4.1.3/macOS/ZXPSignCmd \
+            --output "$ZXPSIGNCMD"
+          chmod +x "$ZXPSIGNCMD"
+
+      - name: Download Adobe ZXPSignCmd for Windows
+        if: matrix.platform == 'windows'
+        run: |
+          mkdir -p build/tools
+          curl.exe --fail --location --silent --show-error \
+            https://raw.githubusercontent.com/Adobe-CEP/CEP-Resources/master/ZXPSignCMD/4.1.3/x64/ZXPSignCmd.exe \
+            --output "$ZXPSIGNCMD"
+
+      - name: Decode signing certificate
+        env:
+          CERT_BASE64: ${{ secrets.ZXP_CERTIFICATE_BASE64 }}
+        run: |
+          test -n "$CERT_BASE64" || { echo 'Missing ZXP_CERTIFICATE_BASE64 GitHub secret' >&2; exit 1; }
+          test -n "$ZXP_CERTIFICATE_PASSWORD" || { echo 'Missing ZXP_CERTIFICATE_PASSWORD GitHub secret' >&2; exit 1; }
+          python -c 'import base64,os; open(os.environ["ZXP_CERTIFICATE_PATH"], "wb").write(base64.b64decode(os.environ["CERT_BASE64"], validate=True))'
+
+      - name: Build, sign, and verify platform ZXP
+        env:
+          PACKAGE_VERSION: ${{ github.ref_name }}
+        run: sh scripts/package-zxp.sh "${PACKAGE_VERSION#v}" "${{ matrix.platform }}"
+
+      - name: Upload signed ZXP
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-zxp-${{ matrix.platform }}
+          path: build/zxp/lightroom-s3-publisher-${{ matrix.platform }}.zxp
+          if-no-files-found: error

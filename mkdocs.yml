@@ -1,0 +1,92 @@
+site_name: Lightroom S3 Publisher
+site_description: Publish Lightroom Classic collections to S3-compatible object storage.
+site_url: https://mathieu.carbou.me/lightroom-s3-publisher/
+repo_url: https://github.com/mathieucarbou/lightroom-s3-publisher
+repo_name: mathieucarbou/lightroom-s3-publisher
+edit_uri: edit/main/doc/
+copyright: Copyright &copy; 2026 Mathieu Carbou
+
+docs_dir: doc
+site_dir: build/mkdocs
+exclude_docs: |
+  *.pdf
+  site/
+
+theme:
+  name: material
+  logo: assets/images/s3-publisher.svg
+  favicon: assets/images/s3-publisher.svg
+  features:
+    - navigation.sections
+    - navigation.expand
+    - navigation.top
+    - navigation.footer
+    - content.code.copy
+    - content.code.annotate
+    - content.action.edit
+    - search.suggest
+    - search.highlight
+  palette:
+    - scheme: default
+      primary: light blue
+      accent: deep purple
+      toggle:
+        icon: material/brightness-7
+        name: Switch to dark mode
+    - scheme: slate
+      primary: light blue
+      accent: deep purple
+      toggle:
+        icon: material/brightness-4
+        name: Switch to light mode
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/mathieucarbou/lightroom-s3-publisher
+      name: GitHub
+  generator: false
+
+extra_css:
+  - stylesheets/extra.css
+
+validation:
+  links:
+    not_found: warn
+    absolute_links: ignore
+
+plugins:
+  - search
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed:
+      alternate_style: true
+  - tables
+  - toc:
+      permalink: true
+
+nav:
+  - Home: index.md
+  - Getting Started:
+      - Installation: installation.md
+      - Configure a Publish Service: configuration.md
+      - Publishing Photos: publishing.md
+  - Providers: providers.md
+  - Releases: https://github.com/mathieucarbou/lightroom-s3-publisher/releases
+  - Security: security.md
+  - Development:
+      - Architecture: architecture.md
+      - Development Setup: development.md
+      - Contributing: contributing.md
+  - Troubleshooting: troubleshooting.md

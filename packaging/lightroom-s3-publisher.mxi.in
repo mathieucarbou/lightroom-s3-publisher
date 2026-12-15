@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<macromedia-extension
+    id="lightroom-s3-publisher-@PLATFORM@"
+    name="Lightroom S3 Publisher"
+    requires-restart="true"
+    version="@VERSION@">
+  <author name="Mathieu Carbou" />
+  <description><![CDATA[
+    Publish Lightroom Classic collections directly to S3-compatible storage.
+  ]]></description>
+  <ui-access><![CDATA[
+    The S3 Publisher plug-in is installed in Lightroom Classic's Modules folder.
+    Open Lightroom Classic and confirm it is available in File > Plug-in Manager.
+    If needed, use Add and select the installed S3Publisher.lrplugin folder.
+  ]]></ui-access>
+  <license-agreement><![CDATA[
+    This software is licensed under the MIT License. See the included LICENSE file.
+  ]]></license-agreement>
+  <products>
+    <product familyname="LightroomClassic" version="9" />
+  </products>
+  <files>
+    <file
+        source="S3Publisher.lrplugin/"
+        destination="$modules"
+        file-type="ordinary"
+        products="LightroomClassic"
+        minVersion="9.0" />
+  </files>
+</macromedia-extension>

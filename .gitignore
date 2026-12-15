@@ -1,0 +1,9 @@
+# Adobe Lightroom Classic SDK is used locally for development. Review Adobe's
+# redistribution terms before adding any SDK files to a public distribution.
+/SDK/
+
+# Local test/build output
+/build/
+*.luac
+.DS_Store
+/doc/Alternative à SmugMug.pdf

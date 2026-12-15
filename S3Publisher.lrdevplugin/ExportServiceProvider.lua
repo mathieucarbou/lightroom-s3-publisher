@@ -1,0 +1,153 @@
+local Profiles = require 'ProviderProfiles'
+local PublishServiceProvider = require 'PublishServiceProvider'
+local LrDialogs = import 'LrDialogs'
+local LrLogger = import 'LrLogger'
+local LrTasks = import 'LrTasks'
+local LrView = import 'LrView'
+local bind = LrView.bind
+
+local logger = LrLogger('S3Publisher')
+logger:enable('logfile')
+
+local provider = {}
+for name, value in pairs(PublishServiceProvider) do
+	provider[name] = value
+end
+
+provider.supportsIncrementalPublish = 'only'
+provider.hideSections = { 'exportLocation' }
+provider.allowFileFormats = { 'JPEG' }
+provider.allowColorSpaces = { 'sRGB' }
+provider.exportPresetFields = {
+	{ key = 'provider', default = 'r2' },
+	{ key = 'endpoint', default = Profiles.all.r2.endpoint },
+	{ key = 'region', default = 'auto' },
+	{ key = 'bucket', default = '' },
+	{ key = 'accessKeyId', default = '' },
+	{ key = 'objectPrefix', default = '' },
+	{ key = 'publicBaseUrl', default = '' },
+	{ key = 'pathStyle', default = true },
+	{ key = 'includeMetadata', default = true },
+	{ key = 'generateThumbnails', default = true },
+	{ key = 'thumbnailSize', default = 400 },
+}
+
+function provider.startDialog(propertyTable)
+	local credentialStore = require 'CredentialStore'
+	propertyTable.secretAccessKey, propertyTable.sessionToken = credentialStore.retrieve(propertyTable.accessKeyId)
+	propertyTable.secretAccessKey = propertyTable.secretAccessKey or ''
+	propertyTable.sessionToken = propertyTable.sessionToken or ''
+	propertyTable.clearSavedCredentials = false
+	if propertyTable.provider == nil then
+		Profiles.apply(propertyTable, 'r2')
+	end
+	propertyTable:addObserver('provider', function(_, key, newValue)
+		Profiles.apply(propertyTable, newValue)
+	end)
+	propertyTable:addObserver('accessKeyId', function(_, key, newValue)
+		local secret, session = credentialStore.retrieve(newValue)
+		propertyTable.secretAccessKey = secret or ''
+		propertyTable.sessionToken = session or ''
+	end)
+end
+
+function provider.endDialog(propertyTable, reason)
+	local credentialStore = require 'CredentialStore'
+	if reason == 'ok' and propertyTable.accessKeyId and propertyTable.accessKeyId ~= '' then
+		if propertyTable.clearSavedCredentials then
+			credentialStore.clear(propertyTable.accessKeyId)
+		else
+			credentialStore.store(propertyTable.accessKeyId,
+				propertyTable.secretAccessKey, propertyTable.sessionToken)
+		end
+	end
+	propertyTable.secretAccessKey = nil
+	propertyTable.sessionToken = nil
+end
+
+local function settingField(f, title, name, width)
+	return f:row {
+		spacing = f:label_spacing(),
+		f:static_text { title = title, alignment = 'right', width = 145 },
+		f:edit_field { value = bind(name), width = width or 260 },
+	}
+end
+
+local function makeClient(settings)
+	return require('ExportServiceProviderClient').new(settings)
+end
+
+function provider.sectionsForTopOfDialog(f, propertyTable)
+	return {
+		{
+			title = 'S3 storage connection',
+			f:column {
+				spacing = f:control_spacing(),
+				f:row {
+					spacing = f:label_spacing(),
+					f:static_text { title = 'Provider', alignment = 'right', width = 145 },
+					f:popup_menu {
+						value = bind('provider'),
+						items = Profiles.names(),
+						width = 260,
+					},
+				},
+				settingField(f, 'S3 API endpoint', 'endpoint'),
+				settingField(f, 'Region', 'region'),
+				settingField(f, 'Bucket', 'bucket'),
+				settingField(f, 'Access Key ID', 'accessKeyId'),
+				f:row {
+					spacing = f:label_spacing(),
+					f:static_text { title = 'Secret Access Key', alignment = 'right', width = 145 },
+					f:password_field { value = bind('secretAccessKey'), width = 260 },
+				},
+				f:row {
+					spacing = f:label_spacing(),
+					f:static_text { title = 'Session Token (optional)', alignment = 'right', width = 145 },
+					f:password_field { value = bind('sessionToken'), width = 260 },
+				},
+				settingField(f, 'Object prefix', 'objectPrefix'),
+				settingField(f, 'Public base URL (optional)', 'publicBaseUrl'),
+				f:row {
+					f:spacer { width = 145 },
+					f:checkbox { title = 'Use path-style addressing', value = bind('pathStyle') },
+				},
+				f:row {
+					f:spacer { width = 145 },
+					f:checkbox { title = 'Include photo metadata as object metadata', value = bind('includeMetadata') },
+				},
+				f:row {
+					f:spacer { width = 145 },
+					f:checkbox { title = 'Generate JPEG thumbnails', value = bind('generateThumbnails') },
+					f:edit_field { value = bind('thumbnailSize'), width = 65 },
+					f:static_text { title = 'px' },
+				},
+				f:row {
+					f:spacer { width = 145 },
+					f:checkbox { title = 'Clear saved credentials', value = bind('clearSavedCredentials') },
+				},
+				f:row {
+					f:spacer { width = 145 },
+					f:push_button {
+						title = 'Test connection',
+						action = function()
+							LrTasks.startAsyncTask(function()
+								local ok, responseOrError = pcall(function()
+									return makeClient(propertyTable):listObjectsV2 { maxKeys = 1 }
+								end)
+								if ok and responseOrError then
+									LrDialogs.message('Connection successful', 'S3 ListObjectsV2 returned HTTP ' .. tostring(responseOrError.status))
+								else
+									logger:error('S3 connection test failed: ' .. tostring(responseOrError))
+									LrDialogs.message('Connection failed', 'Check the endpoint, region, bucket, credentials, and redacted Lightroom log.')
+								end
+							end, 'S3 Publisher connection test')
+						end,
+					},
+				},
+			},
+		},
+	}
+end
+
+return provider

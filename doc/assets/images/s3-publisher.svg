@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">Lightroom S3 Publisher</title>
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#512da8" />
+      <stop offset="1" stop-color="#03a9f4" />
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#background)" />
+  <rect x="21" y="23" width="79" height="64" rx="10" fill="#fff" />
+  <circle cx="43" cy="43" r="7" fill="#03a9f4" />
+  <path d="M29 76 48 55l15 16 11-12 17 17H29Z" fill="#512da8" />
+  <circle cx="91" cy="91" r="25" fill="#03a9f4" stroke="#fff" stroke-width="4" />
+  <path d="M91 103V79m-10 10 10-10 10 10" fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round" stroke-width="5" />
+</svg>
