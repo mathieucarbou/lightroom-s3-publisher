@@ -43,15 +43,21 @@ local metadataFields = {
 local function metadataValue(photo, source)
 	-- Lightroom raises "Unknown key" for metadata fields that are unavailable
 	-- on a particular photo (for example, an unset title). Treat those fields
-	-- as absent so optional metadata never prevents publication.
-	local ok, value = pcall(function() return photo:getRawMetadata(source) end)
+	-- as absent so optional metadata never prevents publication. Raw metadata
+	-- reads must run inside the catalog's read-access gate.
+	local value
+	local ok = LrTasks.pcall(function()
+		LrApplication.activeCatalog():withReadAccessDo(function()
+			value = photo:getRawMetadata(source)
+		end)
+	end)
 	if not ok then return nil end
 	if type(value) ~= 'table' then return value end
 	local names = {}
 	for _, entry in ipairs(value) do
 		local name = entry
 		if type(entry) ~= 'string' then
-			local ok, keywordName = pcall(function() return entry:getName() end)
+			local ok, keywordName = LrTasks.pcall(function() return entry:getName() end)
 			name = ok and keywordName or nil
 		end
 		if name and name ~= '' then names[#names + 1] = name end
@@ -59,15 +65,62 @@ local function metadataValue(photo, source)
 	return #names > 0 and table.concat(names, ', ') or nil
 end
 
+local function formattedMetadataValue(photo, source)
+	-- Lightroom's own publish sample reads display metadata this way. It is
+	-- available on the task's photo object without a catalog access gate.
+	local ok, value = LrTasks.pcall(function() return photo:getFormattedMetadata(source) end)
+	if not ok or type(value) ~= 'string' or value == '' then return nil end
+	return value
+end
+
+local function keywordValues(photo)
+	-- The SDK exposes keywordTagsForExport as a display string; `keywords` is
+	-- the array of LrKeyword objects needed for a structured JSON array.
+	local result = {}
+	local ok = LrTasks.pcall(function()
+		LrApplication.activeCatalog():withReadAccessDo(function()
+			for _, entry in ipairs(photo:getRawMetadata('keywords') or {}) do
+				local name = entry
+				if type(entry) ~= 'string' then
+					local nameOk, keywordName = LrTasks.pcall(function() return entry:getName() end)
+					name = nameOk and keywordName or nil
+				end
+				if type(name) == 'string' and name ~= '' then result[#result + 1] = name end
+			end
+		end)
+	end)
+	if ok and #result > 0 then return result end
+	-- Match Lightroom's own Flickr sample: keywordTagsForExport is a comma
+	-- separated display string. Use it as a fallback when raw keyword objects
+	-- are unavailable on a published-photo proxy.
+	local display = formattedMetadataValue(photo, 'keywordTagsForExport')
+	if not display then return nil end
+	for keyword in display:gmatch('[^,]+') do
+		local normalized = keyword:gsub('^%s+', ''):gsub('%s+$', '')
+		if normalized ~= '' then result[#result + 1] = normalized end
+	end
+	return #result > 0 and result or nil
+end
+
 local function photoMetadata(photo)
 	local result = {}
 	for _, field in ipairs(metadataFields) do
-		local value = metadataValue(photo, field.source)
+		local value
+		if field.source == 'title' or field.source == 'caption'
+			or field.source == 'keywordTagsForExport' then
+			value = formattedMetadataValue(photo, field.source)
+		else
+			value = metadataValue(photo, field.source)
+		end
 		if type(value) == 'string' or type(value) == 'number' then
 			if tostring(value) ~= '' then result[field.target] = tostring(value) end
 		end
 	end
 	return result
+end
+
+local function nowIso8601()
+	return os.date('!%Y-%m-%dT%H:%M:%SZ')
 end
 
 local function isVideo(photo)
@@ -131,14 +184,17 @@ local function exportSettingsForVariant(settings, preset)
 	result.LR_size_maxHeight = preset.maxEdge
 	result.LR_size_units = 'pixels'
 	result.LR_export_destinationType = 'tempFolder'
+	-- LrExportSession requires a destination path prefix even when Lightroom
+	-- writes to its managed temporary folder.
+	result.LR_export_destinationPathPrefix = LrPathUtils.getStandardFilePath('temp')
 	result.LR_reimportExportedPhoto = false
 	result.LR_collisionHandling = 'overwrite'
 	return result
 end
 
-local function renderAndUploadVariants(photo, settings, photoKey, client, metadata, progressStep)
+local function renderAndUploadVariants(photo, settings, photoKey, client, metadata, progressStep, selectedOverride)
 	if isVideo(photo) then return {} end
-	local selected = VariantPresets.selected(settings)
+	local selected = selectedOverride or VariantPresets.selected(settings)
 	local uploaded = {}
 	for _, preset in ipairs(selected) do
 		local session = LrExportSession {
@@ -223,6 +279,30 @@ local function variantDescriptors(photo, key, settings)
 	return descriptors
 end
 
+local function availableVariantDescriptors(client, photo, key, settings)
+	local listing, err = client:listObjectsAll(variantsPrefix(key))
+	if not listing then error(formatError(err)) end
+	local found = {}
+	for _, object in ipairs(listing.objects) do found[object.key] = true end
+	local available = {}
+	for _, descriptor in ipairs(variantDescriptors(photo, key, settings)) do
+		if found[descriptor.key] then available[#available + 1] = descriptor end
+	end
+	return available
+end
+
+local function setVariantAliases(item, variants)
+	item.variants = variants or {}
+	item.thumbnailKey, item.thumbnailUrl = nil, nil
+	for _, variant in ipairs(item.variants) do
+		if variant.id == 'small' then
+			item.thumbnailKey, item.thumbnailUrl = variant.key, variant.url
+			break
+		end
+	end
+	return item
+end
+
 local function manifestPhoto(photo, key, settings, variants)
 	local fileName = tostring(key):match('[^/]+$') or tostring(key)
 	local contentType = MimeTypes.forFileName(fileName)
@@ -259,10 +339,19 @@ local function manifestPhoto(photo, key, settings, variants)
 			break
 		end
 	end
-	for _, field in ipairs({ 'title', 'caption', 'creator', 'copyright', 'keywordTagsForExport' }) do
-		local value = metadataValue(photo, field)
-		if type(value) == 'string' and value ~= '' then item[field] = value end
+	for _, field in ipairs({ 'title', 'caption', 'creator', 'copyright' }) do
+		local value = (field == 'title' or field == 'caption') and formattedMetadataValue(photo, field)
+			or metadataValue(photo, field)
+		if type(value) == 'string' and value ~= '' then
+			local target = field == 'caption' and 'description' or field
+			item[target] = value
+		end
 	end
+	local keywords = keywordValues(photo)
+	if keywords then item.keywords = keywords end
+	item.dateTaken = metadataValue(photo, 'dateTimeOriginalISO8601')
+		or metadataValue(photo, 'dateTimeISO8601')
+	item.updatedAt = nowIso8601()
 	if video then
 		for _, field in ipairs({ 'duration', 'frameRate' }) do
 			local value = metadataValue(photo, field)
@@ -287,6 +376,16 @@ local function readManifestPhotos(client, prefix)
 		error('The S3 gallery manifest is invalid and cannot be safely updated')
 	end
 	return manifest.photos
+end
+
+local function readManifestPhotosForRebuild(client, prefix)
+	-- The read includes an HTTP request, so use Lightroom's yield-safe pcall.
+	local ok, photos = LrTasks.pcall(readManifestPhotos, client, prefix)
+	if ok then return photos end
+	if tostring(photos):find('The S3 gallery manifest is invalid and cannot be safely updated', 1, true) then
+		return {}
+	end
+	error(photos)
 end
 
 local function manifestPhotos(client, prefix, publishedPhotos, settings, remoteIdSequence, omitIds, updates, updateOrder)
@@ -332,6 +431,89 @@ local function writeManifestItems(client, settings, prefix, title, items)
 	local response, err = client:putObjectData(key, data, 'application/json; charset=utf-8')
 	if not response then error(formatError(err)) end
 	return publicUrl(settings, key)
+end
+
+local function storageMatches(left, right)
+	return left and right
+		and left.endpoint and left.endpoint ~= ''
+		and left.bucket and left.bucket ~= ''
+		and left.accessKeyId and left.accessKeyId ~= ''
+		and left.endpoint == right.endpoint
+		and left.region == right.region
+		and left.bucket == right.bucket
+		and left.accessKeyId == right.accessKeyId
+		and left.pathStyle == right.pathStyle
+		and trimPrefix(left.objectPrefix) == trimPrefix(right.objectPrefix)
+end
+
+local function collectionChildren(item, settings, parentPrefix)
+	local nodes = {}
+	for _, set in ipairs(item:getChildCollectionSets() or {}) do
+		local prefix = trimPrefix(set:getRemoteId())
+		if prefix == '' then
+			local parents = parentPrefix ~= '' and { { remoteCollectionId = parentPrefix } } or {}
+			prefix = prefixFromHierarchy(settings, parents, set:getName())
+		end
+		nodes[#nodes + 1] = {
+			id = tostring(set:getRemoteId() or prefix), name = set:getName(), type = 'collectionSet', prefix = prefix,
+			children = collectionChildren(set, settings, prefix),
+		}
+	end
+	for _, collection in ipairs(item:getChildCollections() or {}) do
+		local info = collection:getCollectionInfoSummary()
+		local prefix = collectionPrefix(settings, info)
+		nodes[#nodes + 1] = {
+			id = tostring(collection:getRemoteId() or prefix),
+			name = collection:getName(),
+			type = collection:isSmartCollection() and 'smartCollection' or 'collection',
+			prefix = prefix,
+			manifestKey = manifestKey(prefix),
+			url = publicUrl(settings, manifestKey(prefix)),
+		}
+	end
+	return nodes
+end
+
+local function writeCollectionIndex(client, settings, catalog)
+	local prefix = trimPrefix(settings.objectPrefix)
+	local collections = {}
+	for _, service in ipairs(catalog:getPublishServices('com.mathieucarbou.lightroom-s3-publisher') or {}) do
+		local serviceSettings = service:getPublishSettings()
+		if storageMatches(settings, serviceSettings) then
+			for _, set in ipairs(service:getChildCollectionSets() or {}) do
+				local setPrefix = trimPrefix(set:getRemoteId())
+				if setPrefix == '' then
+					setPrefix = prefixFromHierarchy(settings, {}, set:getName())
+				end
+				collections[#collections + 1] = {
+					id = tostring(set:getRemoteId() or setPrefix),
+					name = set:getName(), type = 'collectionSet', prefix = setPrefix,
+					children = collectionChildren(set, settings, setPrefix),
+				}
+			end
+			for _, collection in ipairs(service:getChildCollections() or {}) do
+				local info = collection:getCollectionInfoSummary()
+				local collectionPath = collectionPrefix(settings, info)
+				collections[#collections + 1] = {
+					id = tostring(collection:getRemoteId() or collectionPath),
+					name = collection:getName(),
+					type = collection:isSmartCollection() and 'smartCollection' or 'collection',
+					prefix = collectionPath,
+					manifestKey = manifestKey(collectionPath),
+					url = publicUrl(settings, manifestKey(collectionPath)),
+				}
+			end
+		end
+	end
+	local key = prefix == '' and 'collections.json' or (prefix .. '/collections.json')
+	local data = require('Json').encode {
+		version = 1,
+		updatedAt = nowIso8601(),
+		collections = collections,
+	}
+	local response, err = client:putObjectData(key, data, 'application/json; charset=utf-8')
+	if not response then error(formatError(err)) end
+	return key
 end
 
 local function setCollectionRemoteId(collection, remoteId, remoteUrl)
@@ -550,6 +732,304 @@ local function movePrefix(settings, info)
 			'The new S3 gallery is active, but some objects remain under the previous prefix. Check S3 permissions and remove the old objects when safe.',
 			'warning')
 	end
+	writeCollectionIndex(client, settings, collection.catalog)
+end
+
+local function publishedCollections(service)
+	local result = {}
+	local function visit(container)
+		for _, collection in ipairs(container:getChildCollections() or {}) do
+			result[#result + 1] = collection
+		end
+		for _, set in ipairs(container:getChildCollectionSets() or {}) do visit(set) end
+	end
+	visit(service)
+	return result
+end
+
+local function currentPublishedPhotos(collection)
+	local memberIds = {}
+	for _, photo in ipairs(collection:getPhotos() or {}) do
+		memberIds[tostring(photo.localIdentifier)] = true
+	end
+	local result = {}
+	for _, publishedPhoto in ipairs(collection:getPublishedPhotos() or {}) do
+		local photo = publishedPhoto:getPhoto()
+		if not collection.getPhotos or memberIds[tostring(photo.localIdentifier)] then
+			result[#result + 1] = publishedPhoto
+		end
+	end
+	return result
+end
+
+local function metadataWasChanged(old, new)
+	for _, key in ipairs({ 'title', 'description', 'keywords', 'dateTaken', 'creator', 'copyright',
+		'dateCreated', 'cameraModel', 'lens', 'focalLength', 'aperture', 'shutterSpeed', 'isoSpeedRating' }) do
+		local left, right = old[key], new[key]
+		if type(left) == 'table' or type(right) == 'table' then
+			if require('Json').encode(left) ~= require('Json').encode(right) then return true end
+		elseif left ~= right then
+			return true
+		end
+	end
+	return false
+end
+
+local function refreshedManifestPhoto(photo, remoteId, settings, old)
+	local item = manifestPhoto(photo, remoteId, settings, old and old.variants or {})
+	if old then
+		for _, key in ipairs({ 'key', 'url', 'fileName', 'format', 'contentType', 'mediaType', 'original',
+			'thumbnailKey', 'thumbnailUrl', 'width', 'height', 'variants' }) do
+			if old[key] ~= nil then item[key] = old[key] end
+		end
+		if not metadataWasChanged(old, item) then item.updatedAt = old.updatedAt or item.updatedAt end
+	end
+	return item
+end
+
+local function updateServiceManifests(client, settings, service, reportProgress)
+	local collections = publishedCollections(service)
+	local summary = { collections = #collections, photos = 0, titles = 0, descriptions = 0, keywords = 0, dates = 0 }
+	for _, collection in ipairs(collections) do
+		local info = collection:getCollectionInfoSummary()
+		local prefix = collectionPrefix(settings, info)
+		local existing = {}
+		for _, photo in ipairs(readManifestPhotosForRebuild(client, prefix)) do
+			existing[tostring(photo.id or '')] = photo
+		end
+		local photos = {}
+		for _, publishedPhoto in ipairs(currentPublishedPhotos(collection)) do
+			local photo = publishedPhoto:getPhoto()
+			if reportProgress then
+				reportProgress(collection:getName() .. ' — ' .. tostring(photo:getFormattedMetadata('fileName') or 'photo'), false)
+			end
+			local remoteId = tostring(publishedPhoto:getRemoteId() or '')
+			if remoteId ~= '' then
+				local item = refreshedManifestPhoto(photo, remoteId, settings, existing[remoteId])
+				setVariantAliases(item, availableVariantDescriptors(client, photo, remoteId, settings))
+				summary.photos = summary.photos + 1
+				if item.title then summary.titles = summary.titles + 1 end
+				if item.description then summary.descriptions = summary.descriptions + 1 end
+				if item.keywords and #item.keywords > 0 then summary.keywords = summary.keywords + 1 end
+				if item.dateTaken then summary.dates = summary.dates + 1 end
+				photos[#photos + 1] = item
+			end
+			if reportProgress then reportProgress(collection:getName() .. ' — photo complete') end
+		end
+		writeManifestItems(client, settings, prefix, collection:getName(), photos)
+		if reportProgress then reportProgress('Writing gallery.json — ' .. collection:getName()) end
+	end
+	writeCollectionIndex(client, settings, service.catalog)
+	if reportProgress then reportProgress('Writing collections.json') end
+	return summary
+end
+
+local function renderMissingPrimary(client, settings, photo, key)
+	local exportSettings = {}
+	for name, value in pairs(settings) do
+		if type(name) == 'string' and name:sub(1, 3) == 'LR_' then exportSettings[name] = value end
+	end
+	exportSettings.LR_format = exportSettings.LR_format or 'ORIGINAL'
+	exportSettings.LR_export_destinationType = 'tempFolder'
+	exportSettings.LR_export_destinationPathPrefix = LrPathUtils.getStandardFilePath('temp')
+	exportSettings.LR_reimportExportedPhoto = false
+	local session = LrExportSession { photosToExport = { photo }, exportSettings = exportSettings }
+	session:doExportOnCurrentTask()
+	local rendered = false
+	for _, rendition in session:renditions() do
+		rendered = true
+		local success, path = rendition:waitForRender()
+		if not success then error('Lightroom could not render a missing S3 photo: ' .. tostring(path)) end
+		local ok, failure = LrTasks.pcall(function()
+			local attributes = LrFileUtils.fileAttributes(path)
+			local size = attributes and attributes.fileSize
+			if not size then error('Lightroom did not provide the rendered photo file size') end
+			local metadata = settings.includeMetadata ~= false and photoMetadata(photo) or {}
+			local response, err = client:putObject(key, path, size, metadata, MimeTypes.forFileName(path))
+			if not response then error(formatError(err)) end
+		end)
+		LrFileUtils.delete(path)
+		if not ok then error(failure) end
+	end
+	if not rendered then error('Lightroom did not create the missing photo rendition') end
+end
+
+function PublishServiceProvider.runMaintenance(action, currentSettings, taskProgress)
+	if type(currentSettings) ~= 'table' or not currentSettings.endpoint or currentSettings.endpoint == '' then
+		LrDialogs.message('S3 settings unavailable',
+			'Reopen the publish service settings, enter the S3 endpoint and bucket, then click the maintenance action again.')
+		return
+	end
+	local catalog = LrApplication.activeCatalog()
+	local services = catalog:getPublishServices('com.mathieucarbou.lightroom-s3-publisher') or {}
+	local matched = {}
+	for _, service in ipairs(services) do
+		local serviceSettings = service:getPublishSettings()
+		if storageMatches(currentSettings, serviceSettings) then
+			matched[#matched + 1] = { service = service, settings = serviceSettings }
+		end
+	end
+	if #matched == 0 then
+		LrDialogs.message('No matching S3 publish service',
+			'Save this publish service configuration before running its maintenance actions.')
+		return
+	end
+	if action == 'sync' and #matched > 1 then
+		LrDialogs.message('Cannot safely sync shared S3 settings',
+			'Multiple publish services use this same bucket and object prefix. Give each service a distinct object prefix before running Sync all.')
+		return
+	end
+	local progressTotal, progressDone = #matched, 0
+	for _, entry in ipairs(matched) do
+		for _, collection in ipairs(publishedCollections(entry.service)) do
+			progressTotal = progressTotal + 1
+			for _, _ in ipairs(currentPublishedPhotos(collection)) do progressTotal = progressTotal + 1 end
+		end
+	end
+	local function reportProgress(caption, advance)
+		if advance ~= false then progressDone = progressDone + 1 end
+		if taskProgress and taskProgress.onProgress then
+			taskProgress.onProgress(caption, progressDone, math.max(progressTotal, progressDone))
+		end
+	end
+	if taskProgress and taskProgress.onProgress then
+		taskProgress.onProgress('Starting ' .. tostring(action) .. '…', 0, math.max(progressTotal, 1))
+	end
+	local metadataSummary = { collections = 0, photos = 0, titles = 0, descriptions = 0, keywords = 0, dates = 0 }
+	for _, entry in ipairs(matched) do
+		local settings = {}
+		for key, value in pairs(entry.settings) do settings[key] = value end
+		for _, key in ipairs({ 'provider', 'endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey',
+			'sessionToken', 'objectPrefix', 'publicBaseUrl', 'pathStyle', 'includeMetadata', 'variantSmall',
+			'variantHD', 'variantFHD', 'variant2K', 'variant4K', 'variant8K', 'variantJpegQuality' }) do
+			if currentSettings[key] ~= nil then settings[key] = currentSettings[key] end
+		end
+		local client = require('ExportServiceProviderClient').new(settings)
+		if action == 'metadata' then
+			local result = updateServiceManifests(client, settings, entry.service, reportProgress)
+			for key, value in pairs(result) do metadataSummary[key] = metadataSummary[key] + value end
+		elseif action == 'variants' then
+			for _, collection in ipairs(publishedCollections(entry.service)) do
+				local info = collection:getCollectionInfoSummary()
+				local updates, order, existing = {}, {}, {}
+				local oldPhotos = readManifestPhotosForRebuild(client, collectionPrefix(settings, info))
+				for _, item in ipairs(oldPhotos) do existing[tostring(item.id or '')] = item end
+				for _, publishedPhoto in ipairs(currentPublishedPhotos(collection)) do
+					local photo = publishedPhoto:getPhoto()
+					local fileName = tostring(photo:getFormattedMetadata('fileName') or 'photo')
+					reportProgress(collection:getName() .. ' — ' .. fileName, false)
+					local key = tostring(publishedPhoto:getRemoteId() or '')
+					if key ~= '' and not isVideo(photo) then
+						local listing, listErr = client:listObjectsAll(variantsPrefix(key))
+						if not listing then error(formatError(listErr)) end
+						local present = {}
+						for _, object in ipairs(listing.objects) do present[object.key] = true end
+						local missing = {}
+						for _, preset in ipairs(VariantPresets.selected(settings)) do
+							if not present[variantKey(key, preset.id)] then missing[#missing + 1] = preset end
+						end
+						if #missing > 0 then
+							renderAndUploadVariants(photo, settings, key, client,
+								photoMetadata(photo), function() end, missing)
+						end
+						removeUnselectedVariants(client, key, VariantPresets.selected(settings))
+						local variants = availableVariantDescriptors(client, photo, key, settings)
+						local item = refreshedManifestPhoto(photo, key, settings, existing[key])
+						setVariantAliases(item, variants)
+						local oldVariants = existing[key] and existing[key].variants or {}
+						if require('Json').encode(oldVariants) ~= require('Json').encode(variants) then
+							item.updatedAt = nowIso8601()
+						end
+						updates[key] = item
+						order[#order + 1] = key
+					end
+					reportProgress(collection:getName() .. ' — ' .. fileName)
+				end
+				local items = require('GalleryManifest').mergePhotos(oldPhotos, updates, order)
+				writeManifestItems(client, settings, collectionPrefix(settings, info), collection:getName(), items)
+				reportProgress('Writing gallery.json — ' .. collection:getName())
+			end
+			writeCollectionIndex(client, settings, catalog)
+			reportProgress('Writing collections.json')
+		elseif action == 'sync' then
+			local keep, photoPrefixes = {}, {}
+			local scope = trimPrefix(settings.objectPrefix)
+			for _, collection in ipairs(publishedCollections(entry.service)) do
+				local info = collection:getCollectionInfoSummary()
+				local prefix = collectionPrefix(settings, info)
+				keep[manifestKey(prefix)] = true
+				local oldPhotos = readManifestPhotosForRebuild(client, prefix)
+				local oldById = {}
+				for _, item in ipairs(oldPhotos) do oldById[tostring(item.id or '')] = item end
+				local manifestItems = {}
+				for _, publishedPhoto in ipairs(currentPublishedPhotos(collection)) do
+					local photo = publishedPhoto:getPhoto()
+					local fileName = tostring(photo:getFormattedMetadata('fileName') or 'photo')
+					reportProgress(collection:getName() .. ' — ' .. fileName, false)
+					local key = tostring(publishedPhoto:getRemoteId() or '')
+					if key ~= '' then
+						keep[key] = true
+						photoPrefixes[#photoPrefixes + 1] = variantsPrefix(key)
+						keep[thumbnailKey(key)] = true
+						local head, headErr = client:headObject(key)
+						if not head then
+							if type(headErr) == 'table' and headErr.status == 404 then
+								renderMissingPrimary(client, settings, photo, key)
+							else error(formatError(headErr)) end
+						end
+						local old = oldById[key]
+						local item = refreshedManifestPhoto(photo, key, settings, old)
+						setVariantAliases(item, availableVariantDescriptors(client, photo, key, settings))
+						manifestItems[#manifestItems + 1] = item
+					end
+					reportProgress(collection:getName() .. ' — ' .. fileName)
+				end
+				writeManifestItems(client, settings, prefix, collection:getName(), manifestItems)
+				reportProgress('Writing gallery.json — ' .. collection:getName())
+			end
+			local rootKey = scope == '' and 'collections.json' or scope .. '/collections.json'
+			writeCollectionIndex(client, settings, catalog)
+			reportProgress('Writing collections.json')
+			keep[rootKey] = true
+			local listing, err = client:listObjectsAll(scope)
+			if not listing then error(formatError(err)) end
+			local stale = {}
+			for _, object in ipairs(listing.objects) do
+				local inScope = scope == '' or object.key == scope
+					or object.key:sub(1, #scope + 1) == scope .. '/'
+				if inScope then
+					local preserve = keep[object.key]
+					if not preserve then
+						for _, variantsPath in ipairs(photoPrefixes) do
+							if object.key:sub(1, #variantsPath) == variantsPath then preserve = true break end
+						end
+					end
+					if not preserve then stale[#stale + 1] = object.key end
+				end
+			end
+			progressTotal = progressTotal + #stale
+			if taskProgress and taskProgress.onProgress then
+				taskProgress.onProgress('Checking for untracked S3 files', progressDone, math.max(progressTotal, 1))
+			end
+			if #stale > 0 and LrDialogs.confirm('Remove S3 items not present in Lightroom?',
+				'This will delete ' .. #stale .. ' object(s) under the configured prefix "'
+					.. (scope ~= '' and scope or '(bucket root)')
+					.. '". Existing published files that are still in Lightroom will be kept.',
+				'Delete', 'Cancel') ~= 'ok' then
+				return
+			end
+			for _, key in ipairs(stale) do
+				deleteObjectIfPresent(client, key)
+				reportProgress('Removing untracked file — ' .. key)
+			end
+		end
+	end
+	LrDialogs.message('S3 maintenance complete', action == 'metadata' and string.format(
+		'Gallery metadata and the collection index were rebuilt. Scanned %d photos in %d collections; found titles for %d, descriptions for %d, keywords for %d, and capture dates for %d.',
+		metadataSummary.photos, metadataSummary.collections, metadataSummary.titles, metadataSummary.descriptions,
+		metadataSummary.keywords, metadataSummary.dates)
+		or action == 'variants' and 'Selected responsive variants were refreshed.'
+		or 'S3 objects and gallery manifests now match Lightroom.')
 end
 
 function PublishServiceProvider.processRenderedPhotos(functionContext, exportContext)
@@ -641,6 +1121,7 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 		local manifestUrl = writeManifest(client, settings, prefix, info.name, photos,
 			nil, manifestOmitIds, manifestUpdates, manifestUpdateOrder)
 		if manifestUrl then session:recordRemoteCollectionUrl(manifestUrl) end
+		writeCollectionIndex(client, settings, collection.catalog)
 	end
 	progress:done()
 end
@@ -660,7 +1141,10 @@ function PublishServiceProvider.deletePhotosFromPublishedCollection(settings, re
 	for _, remoteId in ipairs(remoteIds) do
 		deletePhotoObjects(client, tostring(remoteId))
 		deletedIds[tostring(remoteId)] = true
-		if collection then writeManifest(client, settings, prefix, collection:getName(), publishedPhotos, nil, deletedIds) end
+		if collection then
+			writeManifest(client, settings, prefix, collection:getName(), publishedPhotos, nil, deletedIds)
+			writeCollectionIndex(client, settings, collection.catalog)
+		end
 		deletedCallback(remoteId)
 	end
 end
@@ -670,6 +1154,8 @@ function PublishServiceProvider.deletePublishedCollection(settings, info)
 	if prefix == '' then return end
 	local deleted, err = require('ExportServiceProviderClient').new(settings):deletePrefix(prefix .. '/')
 	if not deleted then error(formatError(err)) end
+	local catalog = LrApplication.activeCatalog()
+	writeCollectionIndex(require('ExportServiceProviderClient').new(settings), settings, catalog)
 end
 
 function PublishServiceProvider.renamePublishedCollection(settings, info)
@@ -697,6 +1183,7 @@ function PublishServiceProvider.imposeSortOrderOnPublishedCollection(settings, i
 	local saved, saveErr = client:putObjectData(manifestKey, sortedManifest,
 		'application/json; charset=utf-8')
 	if not saved then error(formatError(saveErr)) end
+	writeCollectionIndex(client, settings, LrApplication.activeCatalog())
 end
 
 function PublishServiceProvider.metadataThatTriggersRepublish()

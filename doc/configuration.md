@@ -20,6 +20,18 @@ The service exposes a provider profile plus editable S3 connection settings.
 | Responsive JPEG variants | Select any combination of 640 px, HD (1280 px), Full HD (1920 px), 2K (2048 px), 4K (3840 px), and 8K (7680 px) maximum long-edge sizes. |
 | Variant JPEG quality | JPEG quality used for generated web variants; defaults to 90%. |
 
+## Maintenance actions
+
+The S3 maintenance section applies to saved publish services that use the same endpoint, bucket, access key, and object prefix as the settings dialog.
+
+- **Update all metadata** rebuilds each affected `gallery.json` from Lightroom's published collections and photos, then writes `collections.json` at the configured prefix root. It can recreate missing or invalid JSON files. Photo entries include optional title, description, keyword array, capture time, and `updatedAt` timestamp; absent metadata fields are omitted.
+- **Sync all** recreates the manifests and uploads a published primary rendition only when its S3 object is missing. It does not compare or overwrite existing file contents. It lists objects below the configured prefix and asks before deleting objects that do not map to current Lightroom collections or published photos. With an empty prefix, the scope is the whole bucket. If multiple publish services share the same bucket and prefix, Sync all stops and asks for distinct prefixes to avoid deleting another service's files.
+- **Update all variants** regenerates the currently selected responsive JPEG variants for published photos and removes variant files whose sizes are no longer selected. It updates the corresponding gallery manifests. Videos are skipped.
+
+Maintenance actions run as Lightroom background tasks through a serial queue, so the configuration window can be closed while they continue. Each accepted action appears in Lightroom's progress list at the top left of the catalog window, including jobs waiting in the queue; the caption shows the collection and photo currently being processed. Closing the configuration window does not cancel them. An identical action for the same endpoint, bucket, credentials, and prefix is only queued once while running or waiting; other actions are processed sequentially.
+
+The collection index uses a nested `collections` array to represent collection sets and regular or smart collections. Each gallery node includes its S3 prefix and manifest key.
+
 R2, Backblaze B2, Wasabi, Scaleway, DigitalOcean Spaces, AWS, MinIO, Garage, and custom profiles prefill endpoint, region, and addressing defaults. Edit these values when your provider requires a different configuration. See [S3-compatible providers](providers.md) for the defaults and region notes.
 
 ## Lightroom export settings

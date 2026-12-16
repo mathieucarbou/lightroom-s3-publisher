@@ -22,5 +22,5 @@ for source in src/*.lua; do
 	fi
 done
 
-find S3Publisher.lrdevplugin src tests -type f -name '*.lua' -exec luac -p {} \;
+find S3Publisher.lrdevplugin src tests -type f -name '*.lua' -print0 | xargs -0 -n 1 luac -p
 lua tests/run.lua

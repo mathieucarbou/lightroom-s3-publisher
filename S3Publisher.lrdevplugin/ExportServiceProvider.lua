@@ -3,6 +3,7 @@ local VariantPresets = require 'VariantPresets'
 local PublishServiceProvider = require 'PublishServiceProvider'
 local LrDialogs = import 'LrDialogs'
 local LrLogger = import 'LrLogger'
+local LrProgressScope = import 'LrProgressScope'
 local LrTasks = import 'LrTasks'
 local LrView = import 'LrView'
 local bind = LrView.bind
@@ -11,6 +12,9 @@ local logger = LrLogger('S3Publisher')
 logger:enable('logfile')
 
 local provider = {}
+local maintenanceQueue = {}
+local maintenanceQueued = {}
+local maintenanceWorkerRunning = false
 for name, value in pairs(PublishServiceProvider) do
 	provider[name] = value
 end
@@ -84,6 +88,80 @@ end
 
 local function makeClient(settings)
 	return require('ExportServiceProviderClient').new(settings)
+end
+
+local maintenanceSettingKeys = {
+	'provider', 'endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey', 'sessionToken',
+	'objectPrefix', 'publicBaseUrl', 'pathStyle', 'includeMetadata', 'variantSmall', 'variantHD',
+	'variantFHD', 'variant2K', 'variant4K', 'variant8K', 'variantJpegQuality',
+}
+
+local function maintenanceQueueKey(actionName, settings)
+	return table.concat({ actionName, settings.endpoint or '', settings.bucket or '',
+		settings.accessKeyId or '', settings.objectPrefix or '' }, '\0')
+end
+
+local function maintenanceTitle(actionName)
+	return ({
+		metadata = 'Updating S3 metadata',
+		sync = 'Syncing S3 with Lightroom',
+		variants = 'Updating S3 variants',
+	})[actionName] or 'Running S3 maintenance'
+end
+
+local function runMaintenanceQueue()
+	if maintenanceWorkerRunning then return end
+	maintenanceWorkerRunning = true
+	LrTasks.startAsyncTask(function()
+		while #maintenanceQueue > 0 do
+			local job = table.remove(maintenanceQueue, 1)
+			local progress = job.progress
+			progress:setCaption('Preparing…')
+			local ok, failure = LrTasks.pcall(function()
+				require('PublishServiceProvider').runMaintenance(job.action, job.settings, {
+					onProgress = function(caption, completed, total)
+						progress:setCaption(caption)
+						progress:setPortionComplete(completed, total)
+					end,
+				})
+			end)
+			progress:done()
+			maintenanceQueued[job.key] = nil
+			if not ok then
+				LrDialogs.message('S3 maintenance failed', tostring(failure))
+			end
+		end
+		maintenanceWorkerRunning = false
+	end, 'S3 Publisher maintenance queue')
+end
+
+local function maintenanceButton(f, title, actionName, settings, helpText)
+	return f:push_button {
+		title = title,
+		tooltip = helpText,
+		action = function()
+			-- Lightroom's property table is a proxy; pairs() does not reliably copy it.
+			local snapshot = {}
+			for _, key in ipairs(maintenanceSettingKeys) do snapshot[key] = settings[key] end
+			local key = maintenanceQueueKey(actionName, snapshot)
+			if maintenanceQueued[key] then
+				LrDialogs.message('S3 maintenance already queued',
+					'This action is already running or waiting in the background queue.')
+				return
+			end
+			maintenanceQueued[key] = true
+			-- Create one Lightroom progress-list entry as soon as the task is
+			-- accepted, including while it waits behind another maintenance job.
+			local progress = LrProgressScope {
+				title = maintenanceTitle(actionName), caption = 'Waiting in background queue',
+			}
+			progress:setCancelable(false)
+			maintenanceQueue[#maintenanceQueue + 1] = {
+				key = key, action = actionName, settings = snapshot, progress = progress,
+			}
+			runMaintenanceQueue()
+		end,
+	}
 end
 
 local function connectionFailureMessage(failure)
@@ -188,6 +266,34 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 					f:static_text { title = 'JPEG quality', alignment = 'right', width = 145 },
 					f:edit_field { value = bind('variantJpegQuality'), width = 65 },
 					f:static_text { title = '%' },
+				},
+			},
+		},
+		{
+			title = 'S3 maintenance',
+			f:column {
+				spacing = f:control_spacing(),
+				f:static_text {
+					title = 'Applies to published collections matching this endpoint, bucket, access key, and prefix.',
+					width = 500,
+				},
+				maintenanceButton(f, 'Update all metadata', 'metadata', propertyTable,
+					'Rebuilds gallery.json files and collections.json from Lightroom. Repairs missing or invalid JSON.'),
+				f:static_text {
+					title = 'Rebuilds gallery.json and collections.json from Lightroom, repairing missing or invalid JSON.',
+					width = 500,
+				},
+				maintenanceButton(f, 'Sync all', 'sync', propertyTable,
+					'Uploads missing primary files, updates JSON, and asks before deleting untracked objects under this prefix.'),
+				f:static_text {
+					title = 'Uploads missing files and updates JSON. Asks before deleting untracked objects under this prefix.',
+					width = 500,
+				},
+				maintenanceButton(f, 'Update all variants', 'variants', propertyTable,
+					'Creates selected missing JPEG sizes and removes sizes that are no longer selected.'),
+				f:static_text {
+					title = 'Creates selected missing JPEG sizes and removes deselected sizes.',
+					width = 500,
 				},
 			},
 		},

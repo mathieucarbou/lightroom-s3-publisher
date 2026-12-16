@@ -1,4 +1,5 @@
 local LrDialogs = import 'LrDialogs'
+local LrTasks = import 'LrTasks'
 
 local function run()
 	local crypto = require 'LrDigestCrypto'
@@ -36,9 +37,12 @@ local function run()
 		'AWS SigV4 test vector failed')
 end
 
-local ok, failure = pcall(run)
-if ok then
-	LrDialogs.message('Self-test passed', 'SHA-256, HMAC-SHA256, S3 URI encoding, and AWS SigV4 passed.')
-else
-	LrDialogs.message('Self-test failed', tostring(failure), 'critical')
-end
+LrTasks.startAsyncTask(function()
+	local ok, failure = LrTasks.pcall(run)
+	if ok then
+		LrDialogs.message('Self-test passed',
+			'SHA-256, HMAC-SHA256, S3 URI encoding, and AWS SigV4 passed.')
+	else
+		LrDialogs.message('Self-test failed', tostring(failure), 'critical')
+	end
+end, 'S3 Publisher self-test')

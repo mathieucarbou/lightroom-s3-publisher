@@ -125,7 +125,10 @@ function S3Client:request(method, objectKey, parameters, body, requestHeaders, p
 end
 
 function S3Client:putObject(objectKey, filePath, size, metadata, contentType)
-	local headers = { ['content-type'] = contentType or 'application/octet-stream' }
+	local headers = {
+		['content-length'] = tostring(size),
+		['content-type'] = contentType or 'application/octet-stream',
+	}
 	for name, value in pairs(metadata or {}) do
 		local safeName = string.lower(name):gsub('[^%w%-]', '-')
 		headers['x-amz-meta-' .. safeName] = tostring(value):gsub('[%c]', ' ')

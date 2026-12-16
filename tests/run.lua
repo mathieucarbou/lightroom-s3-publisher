@@ -307,6 +307,7 @@ s3:putObject('album/photo.jpg', '/tmp/rendered.jpg', 4096, { title = 'Sunset' },
 equal(sentRequest.method, 'PUT', 'file upload uses PUT')
 equal(sentRequest.body.kind, 'file', 'file upload remains streamed')
 equal(sentRequest.body.size, 4096, 'file upload carries content length')
+equal(sentRequest.headers['content-length'], '4096', 'file upload sends Content-Length')
 equal(sentRequest.headers['x-amz-content-sha256'], 'UNSIGNED-PAYLOAD', 'streamed upload payload mode')
 equal(sentRequest.headers['x-amz-meta-title'], 'Sunset', 'object metadata header')
 s3:putObjectData('gallery.json', '{}', 'application/json')
