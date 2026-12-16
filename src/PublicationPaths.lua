@@ -63,4 +63,15 @@ function PublicationPaths.thumbnailKey(photoKey)
 	return (directory and directory .. '/' or '') .. 'thumbnail.jpg'
 end
 
+function PublicationPaths.variantKey(photoKey, variantId)
+	local directory = tostring(photoKey or ''):match('^(.*)/[^/]+$')
+	local prefix = (directory and directory .. '/' or '') .. 'variants/'
+	return prefix .. safeSegment(variantId) .. '.jpg'
+end
+
+function PublicationPaths.variantsPrefix(photoKey)
+	local directory = tostring(photoKey or ''):match('^(.*)/[^/]+$')
+	return (directory and directory .. '/' or '') .. 'variants/'
+end
+
 return PublicationPaths

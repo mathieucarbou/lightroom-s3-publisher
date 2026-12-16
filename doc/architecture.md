@@ -18,8 +18,14 @@ flowchart LR
 - `src/Config.lua`: validates connection settings without Lightroom APIs.
 - `src/Uri.lua`: encodes UTF-8 object-key bytes and canonical query parameters.
 - `src/SigV4.lua`: canonical request construction, credential scope, and signature assembly through an injected crypto API.
+- `src/VariantPresets.lua`: defines responsive size choices, quality bounds, and expected output dimensions.
+- `src/MimeTypes.lua`: maps rendered master file extensions to S3 content types.
 - `S3Publisher.lrdevplugin/LrDigestCrypto.lua`: connects the signer to Lightroom's SHA-256 and HMAC-SHA-256 factories.
 - The Lightroom provider and HTTP adapter bridge Publish Service callbacks to the testable S3 client.
+
+## Published photo layout
+
+Each Lightroom photo has one primary object using the format chosen in Lightroom's export settings. Selected responsive JPEG renditions live beside it in a `variants/` directory. The collection's `gallery.json` manifest records the primary object and the exact variants published for each photo. Republishing updates that photo's objects and manifest entry; the manifest is read before updates so unchanged photos keep their own available-size list.
 
 ## Request signing
 

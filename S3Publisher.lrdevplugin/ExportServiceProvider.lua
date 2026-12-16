@@ -1,4 +1,5 @@
 local Profiles = require 'ProviderProfiles'
+local VariantPresets = require 'VariantPresets'
 local PublishServiceProvider = require 'PublishServiceProvider'
 local LrDialogs = import 'LrDialogs'
 local LrLogger = import 'LrLogger'
@@ -16,9 +17,9 @@ end
 
 provider.supportsIncrementalPublish = 'only'
 provider.hideSections = { 'exportLocation' }
-provider.allowFileFormats = { 'JPEG' }
-provider.allowColorSpaces = { 'sRGB' }
+provider.canExportVideo = true
 provider.exportPresetFields = {
+	{ key = 'LR_format', default = 'ORIGINAL' },
 	{ key = 'LR_jpeg_quality', default = 0.9 },
 	{ key = 'provider', default = 'r2' },
 	{ key = 'endpoint', default = Profiles.all.r2.endpoint },
@@ -29,11 +30,18 @@ provider.exportPresetFields = {
 	{ key = 'publicBaseUrl', default = '' },
 	{ key = 'pathStyle', default = true },
 	{ key = 'includeMetadata', default = true },
-	{ key = 'generateThumbnails', default = true },
-	{ key = 'thumbnailSize', default = 400 },
+	{ key = 'variantSmall', default = true },
+	{ key = 'variantHD', default = true },
+	{ key = 'variantFHD', default = true },
+	{ key = 'variant2K', default = false },
+	{ key = 'variant4K', default = false },
+	{ key = 'variant8K', default = false },
+	{ key = 'variantJpegQuality', default = 90 },
 }
 
 function provider.startDialog(propertyTable)
+	VariantPresets.applyDefaults(propertyTable)
+	if propertyTable.variantJpegQuality == nil then propertyTable.variantJpegQuality = 90 end
 	local credentialStore = require 'CredentialStore'
 	propertyTable.secretAccessKey, propertyTable.sessionToken = credentialStore.retrieve(propertyTable.accessKeyId)
 	propertyTable.secretAccessKey = propertyTable.secretAccessKey or ''
@@ -137,12 +145,6 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 				},
 				f:row {
 					f:spacer { width = 145 },
-					f:checkbox { title = 'Generate JPEG thumbnails', value = bind('generateThumbnails') },
-					f:edit_field { value = bind('thumbnailSize'), width = 65 },
-					f:static_text { title = 'px' },
-				},
-				f:row {
-					f:spacer { width = 145 },
 					f:checkbox { title = 'Clear saved credentials', value = bind('clearSavedCredentials') },
 				},
 				f:row {
@@ -165,6 +167,27 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 							end, 'S3 Publisher connection test')
 						end,
 					},
+				},
+			},
+		},
+		{
+			title = 'Responsive JPEG variants',
+			f:column {
+				spacing = f:control_spacing(),
+				f:row {
+					f:checkbox { title = 'Web thumbnail · 640 px', value = bind('variantSmall') },
+					f:checkbox { title = 'HD · 1280 px', value = bind('variantHD') },
+					f:checkbox { title = 'Full HD · 1920 px', value = bind('variantFHD') },
+				},
+				f:row {
+					f:checkbox { title = '2K · 2048 px', value = bind('variant2K') },
+					f:checkbox { title = '4K · 3840 px', value = bind('variant4K') },
+					f:checkbox { title = '8K · 7680 px', value = bind('variant8K') },
+				},
+				f:row {
+					f:static_text { title = 'JPEG quality', alignment = 'right', width = 145 },
+					f:edit_field { value = bind('variantJpegQuality'), width = 65 },
+					f:static_text { title = '%' },
 				},
 			},
 		},

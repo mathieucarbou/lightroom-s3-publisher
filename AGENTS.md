@@ -22,6 +22,9 @@ The project is open source under the MIT license.
 - Provide presets for Cloudflare R2, Backblaze B2, Wasabi, Scaleway Object Storage, DigitalOcean Spaces, Amazon S3, MinIO, Garage and custom S3 endpoints.
 - Provider-specific configuration without duplicating S3 client logic.
 - Support publication, republication, remote deletion, smart published collections and nested gallery hierarchies.
+- Publish a primary file in the Lightroom-selected format (default `ORIGINAL`) and any selected responsive JPEG variants: 640 px, HD 1280 px, Full HD 1920 px, 2K 2048 px, 4K 3840 px and 8K 7680 px maximum long edge. Do not enlarge smaller photos.
+- Keep Lightroom's standard file naming, format, resizing, sharpening, metadata, and watermark settings available; support video export when enabled in Lightroom, publishing video renditions without photo variants.
+- Keep each photo's available primary file and variants in its collection's S3 `gallery.json` manifest; update the inventory when a photo is republished, and preserve it for unchanged photos.
 - Keep cloud credentials out of source control and diagnostic logs.
 - Separate pure Lua business logic from Lightroom SDK adapters.
 - Keep unit tests runnable outside Lightroom; add integration coverage against S3-compatible services when a local service or dedicated test credentials are available.
@@ -29,7 +32,7 @@ The project is open source under the MIT license.
 
 ## Current scope
 
-Implement the complete native S3 Publish Service described above, including the Lightroom integration, incremental publication and deletion, nested collections, metadata, manifests, thumbnail generation, provider configuration, error handling, self-test, packaging, documentation, and CI. The earlier bootstrap-only scope is superseded. Validate behavior in Lightroom Classic and with S3-compatible providers wherever the local environment permits; clearly document any runtime checks that require a live Lightroom session or credentials.
+Implement the complete native S3 Publish Service described above, including the Lightroom integration, incremental publication and deletion, nested collections, metadata, per-photo responsive rendition manifests, provider configuration, error handling, self-test, packaging, documentation, and CI. The earlier bootstrap-only scope is superseded. Validate behavior in Lightroom Classic and with S3-compatible providers wherever the local environment permits; clearly document any runtime checks that require a live Lightroom session or credentials.
 
 Preserve the MIT licensing intention, but check the licensing and redistribution restrictions of all third-party dependencies and any local Adobe SDK copy.
 
@@ -59,6 +62,7 @@ Run the available tests and report what was actually verified versus what still 
 - The pure `SigV4` module accepts an injected crypto adapter; `LrDigestCrypto.lua` binds it to Lightroom's native SHA-256/HMAC APIs. Its canonicalization and signing flow is checked against AWS's published S3 header-authentication example using OpenSSL as the test oracle.
 - `Uri` percent-encodes UTF-8 bytes and sorts encoded query parameters. Do not normalize object key path segments; S3 treats repeated slashes as part of the key.
 - `LrTasks.startAsyncTask` starts asynchronous work; rendered-photo processing callbacks are already invoked in Lightroom's task context.
+- `LrExportSession` can render additional JPEG variants from the current photo and Lightroom export settings inside the asynchronous publish callback; use its standard image-sizing settings and clean up each temporary rendition after upload.
 - `LrPasswords.store` and `LrPasswords.retrieve` protect string secrets using OS-provided services and scope keys by plug-in ID.
 - An optional local SDK copy can provide a Lua compiler and HTML API documentation, but project checks and release packaging use their configured tools and do not require the SDK. Never include the SDK in project distributions.
 

@@ -7,6 +7,8 @@ local S3Client = require 'S3Client'
 local Json = require 'Json'
 local GalleryManifest = require 'GalleryManifest'
 local PublicationPaths = require 'PublicationPaths'
+local VariantPresets = require 'VariantPresets'
+local MimeTypes = require 'MimeTypes'
 local checks = 0
 
 
@@ -69,6 +71,16 @@ equal(Json.encode(Json.decode('{"empty":{},"list":[]}')), '{"empty":{},"list":[]
 equal(GalleryManifest.build('Photos', { { key = 'photo.jpg', title = 'Night' } }),
 	'{"photos":[{"key":"photo.jpg","title":"Night"}],"title":"Photos","version":1}',
 	'gallery manifest serialization')
+local responsiveManifest = Json.decode(GalleryManifest.build('Portfolio', {
+	{
+		id = 'Gallery/photo-7/master.CR3',
+		original = { key = 'Gallery/photo-7/master.CR3', format = 'CR3' },
+		variants = { { id = 'fhd', maxEdge = 1920, key = 'Gallery/photo-7/variants/fhd.jpg' } },
+	},
+}))
+equal(responsiveManifest.photos[1].original.format, 'CR3', 'manifest records the primary file format')
+equal(responsiveManifest.photos[1].variants[1].key,
+	'Gallery/photo-7/variants/fhd.jpg', 'manifest records each available responsive rendition')
 equal(GalleryManifest.reorder('{"version":1,"title":"Photos","photos":[{"id":"a"},{"id":"b"}]}',
 	{ 'b', 'a' }),
 	'{"photos":[{"id":"b"},{"id":"a"}],"title":"Photos","version":1}',
@@ -83,6 +95,11 @@ equal(#mergedManifestPhotos, 3, 'manifest merges newly published photos')
 equal(mergedManifestPhotos[1].id, 'c', 'manifest honors Lightroom custom order')
 equal(mergedManifestPhotos[2].title, 'A', 'manifest retains existing photos')
 equal(mergedManifestPhotos[3].title, 'updated B', 'manifest refreshes republishes')
+local preservedVariantManifest = GalleryManifest.mergePhotos({
+	{ id = 'a', variants = { { id = 'hd', key = 'a/variants/hd.jpg' } } },
+}, { b = { id = 'b', variants = {} } }, { 'b' })
+equal(preservedVariantManifest[1].variants[1].key, 'a/variants/hd.jpg',
+	'manifest updates retain variant inventory for unchanged photos')
 local manifestAfterDelete = GalleryManifest.mergePhotos(mergedManifestPhotos, nil, nil, nil, { b = true })
 equal(#manifestAfterDelete, 2, 'manifest omits successfully deleted photos')
 equal(PublicationPaths.collectionPrefix({ objectPrefix = '/site/' }, { isDefaultCollection = true }),
@@ -109,6 +126,30 @@ equal(PublicationPaths.objectKey({ objectPrefix = 'site' }, {
 	'photo objects are scoped to their smart gallery hierarchy')
 equal(PublicationPaths.thumbnailKey('site/Trips/photo-42/image.jpg'),
 	'site/Trips/photo-42/thumbnail.jpg', 'thumbnail shares the photo object directory')
+equal(PublicationPaths.variantKey('site/Trips/photo-42/image.jpg', 'fhd'),
+	'site/Trips/photo-42/variants/fhd.jpg', 'JPEG variants use stable names beside the master')
+equal(PublicationPaths.variantsPrefix('site/Trips/photo-42/image.jpg'),
+	'site/Trips/photo-42/variants/', 'variant cleanup is scoped to one published photo')
+equal(MimeTypes.forFileName('master.CR3'), 'application/octet-stream', 'unknown camera originals use a binary MIME type')
+equal(MimeTypes.forFileName('master.TIFF'), 'image/tiff', 'TIFF MIME type is detected case-insensitively')
+equal(MimeTypes.forFileName('master.jpeg'), 'image/jpeg', 'JPEG MIME type is detected')
+equal(MimeTypes.forFileName('clip.MOV'), 'video/quicktime', 'QuickTime video MIME type is detected')
+equal(MimeTypes.forFileName('clip.mp4'), 'video/mp4', 'MP4 video MIME type is detected')
+local variantSettings = {}
+VariantPresets.applyDefaults(variantSettings)
+equal(variantSettings.variantSmall, true, 'small web rendition is enabled by default')
+equal(variantSettings.variantHD, true, 'HD rendition is enabled by default')
+equal(variantSettings.variantFHD, true, 'Full HD rendition is enabled by default')
+equal(variantSettings.variant8K, false, 'large 8K rendition is opt-in by default')
+equal(#VariantPresets.selected(variantSettings), 3, 'multiple responsive variants can be selected')
+equal(VariantPresets.quality({ variantJpegQuality = 105 }), 100, 'variant JPEG quality is capped at 100')
+equal(VariantPresets.quality({ variantJpegQuality = 0 }), 1, 'variant JPEG quality has a nonzero minimum')
+local variantWidth, variantHeight = VariantPresets.dimensions({ width = 4000, height = 3000 }, 1920)
+equal(variantWidth, 1920, 'variant longest edge uses the selected maximum')
+equal(variantHeight, 1440, 'variant dimensions preserve the image aspect ratio')
+variantWidth, variantHeight = VariantPresets.dimensions({ width = 320, height = 240 }, 1280)
+equal(variantWidth, 320, 'small photos are not enlarged')
+equal(variantHeight, 240, 'small photo ratio is preserved')
 
 for field in pairs(validSettings) do
 	local incomplete = {}

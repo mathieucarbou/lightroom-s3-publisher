@@ -44,7 +44,7 @@ The plug-in uses Lightroom's native **Publish Services** workflow. Lightroom rem
 
 ## Project status
 
-The native Publish Service, S3-compatible client, provider profiles, nested collections, gallery manifests, and optional JPEG thumbnails are implemented. Core Lua checks cover request signing and S3 request behavior. Lightroom's GUI workflow and live provider connections still need validation in Lightroom Classic.
+The native Publish Service, S3-compatible client, provider profiles, nested collections, per-gallery JSON manifests, and selectable responsive JPEG variants are implemented. Core Lua checks cover request signing and S3 request behavior. Lightroom's additional rendition workflow still needs validation in Lightroom Classic.
 
 ## Get started
 
