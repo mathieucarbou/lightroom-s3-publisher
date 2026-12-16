@@ -14,5 +14,13 @@ if ! command -v openssl >/dev/null 2>&1; then
 	exit 1
 fi
 
+for source in src/*.lua; do
+	module=${source##*/}
+	if ! cmp -s "$source" "S3Publisher.lrdevplugin/$module"; then
+		printf 'Plug-in module is out of sync: %s (run make sync-plugin)\n' "$module" >&2
+		exit 1
+	fi
+done
+
 find S3Publisher.lrdevplugin src tests -type f -name '*.lua' -exec luac -p {} \;
 lua tests/run.lua

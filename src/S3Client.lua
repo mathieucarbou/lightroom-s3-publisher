@@ -1,26 +1,14 @@
 local SigV4 = require 'SigV4'
 local Uri = require 'Uri'
+local Config = require 'Config'
 
 local S3Client = {}
 S3Client.__index = S3Client
 
 local function parseEndpoint(endpoint)
-	assert(type(endpoint) == 'string', 'endpoint is required')
-	assert(not endpoint:find('[?#]'), 'endpoint must not include a query or fragment')
-	local scheme, remainder = endpoint:match('^(https?)://(.+)$')
-	assert(scheme and remainder, 'endpoint must be an HTTP or HTTPS URL')
-	local authority, basePath = remainder:match('^([^/]+)(/.*)$')
-	if not authority then
-		authority, basePath = remainder, ''
-	end
-	assert(authority ~= '', 'endpoint host is required')
-	assert(not authority:find('@', 1, true), 'endpoint must not include user information')
-	if scheme == 'http' and authority ~= 'localhost' and not authority:match('^localhost:%d+$')
-		and authority ~= '127.0.0.1' and not authority:match('^127%.0%.0%.1:%d+$') then
-		error('HTTPS is required except for a local development endpoint')
-	end
-	basePath = (basePath or ''):gsub('/+$', '')
-	return scheme, authority:lower(), basePath
+	local scheme, authority, basePath = Config.parseEndpoint(endpoint)
+	assert(scheme, authority)
+	return scheme, authority, basePath
 end
 
 function S3Client.new(options)
@@ -184,6 +172,7 @@ function S3Client:listObjectsAll(prefix)
 		'XML list parser is required')
 	local result = { objects = {}, commonPrefixes = {} }
 	local continuationToken
+	local seenTokens = {}
 	repeat
 		local response, err = self:listObjectsV2 {
 			prefix = prefix,
@@ -196,7 +185,19 @@ function S3Client:listObjectsAll(prefix)
 		for _, commonPrefix in ipairs(page.commonPrefixes) do
 			result.commonPrefixes[#result.commonPrefixes + 1] = commonPrefix
 		end
-		continuationToken = page.isTruncated and page.nextContinuationToken or nil
+		if page.isTruncated then
+			local nextToken = page.nextContinuationToken
+			if type(nextToken) ~= 'string' or nextToken == '' then
+				return nil, { kind = 'protocol', message = 'S3 returned a truncated listing without a continuation token' }
+			end
+			if seenTokens[nextToken] then
+				return nil, { kind = 'protocol', message = 'S3 repeated a continuation token while listing objects' }
+			end
+			seenTokens[nextToken] = true
+			continuationToken = nextToken
+		else
+			continuationToken = nil
+		end
 	until not continuationToken
 	return result
 end

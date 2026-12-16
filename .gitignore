@@ -7,3 +7,5 @@
 *.luac
 .DS_Store
 /doc/Alternative à SmugMug.pdf
+/.playwright-mcp
+/SDK

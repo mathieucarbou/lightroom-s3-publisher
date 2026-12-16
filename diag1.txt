@@ -1,0 +1,22 @@
+Plug-in error log for plug-in at: /Users/mat/Data/Workspace/me/lightroom-s3-publisher/S3Publisher.lrdevplugin
+
+**** Error 1
+
+An error occurred while attempting to run one of the plug-in’s scripts.
+Could not load toolkit script: ProviderProfiles
+
+**** Error 2
+
+Could not load the post-processing filter from this plug-in.
+Could not load toolkit script: ProviderProfiles
+
+**** Error 3
+
+An error occurred while attempting to run one of the plug-in’s scripts.
+Could not load toolkit script: ProviderProfiles
+
+**** Error 4
+
+Could not load the post-processing filter from this plug-in.
+Could not load toolkit script: ProviderProfiles
+

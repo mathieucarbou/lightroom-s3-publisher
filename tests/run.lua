@@ -6,6 +6,7 @@ local Uri = require 'Uri'
 local S3Client = require 'S3Client'
 local Json = require 'Json'
 local GalleryManifest = require 'GalleryManifest'
+local PublicationPaths = require 'PublicationPaths'
 local checks = 0
 
 
@@ -27,6 +28,23 @@ local validSettings = {
 
 equal(Config.validate(validSettings), true, 'complete settings should validate')
 equal(Config.validate(nil), nil, 'nil settings should fail')
+for _, bucket in ipairs({ 'MyBucket', 'ab', 'a..b', 'a.-b', 'a-.b', 'bucket.', '127.0.0.1', string.rep('a', 64) }) do
+	local invalidBucketSettings = {}
+	for key, value in pairs(validSettings) do invalidBucketSettings[key] = value end
+	invalidBucketSettings.bucket = bucket
+	equal(Config.validate(invalidBucketSettings), nil, 'invalid S3 bucket should fail: ' .. bucket)
+end
+for _, endpoint in ipairs({ 'https://user@storage.example.test', 'https://storage.example.test:99999',
+	'https://storage.example.test:', 'https://storage example.test', 'https://storage.example.test?query=1' }) do
+	local invalidEndpointSettings = {}
+	for key, value in pairs(validSettings) do invalidEndpointSettings[key] = value end
+	invalidEndpointSettings.endpoint = endpoint
+	equal(Config.validate(invalidEndpointSettings), nil, 'invalid endpoint should fail: ' .. endpoint)
+end
+local localEndpointSettings = {}
+for key, value in pairs(validSettings) do localEndpointSettings[key] = value end
+localEndpointSettings.endpoint = 'http://127.0.0.1:9000'
+equal(Config.validate(localEndpointSettings), true, 'local HTTP S3 endpoints are allowed')
 local insecureEndpoint = {}
 for key, value in pairs(validSettings) do insecureEndpoint[key] = value end
 insecureEndpoint.endpoint = 'http://storage.example.test'
@@ -41,9 +59,56 @@ equal(Uri.canonicalQuery({
 }), 'list-type=2&marker=&prefix=Photos%2F%C3%A9t%C3%A9', 'canonical query ordering')
 equal(Json.encode({ caption = 'night\n"sky"', year = 2026 }),
 	'{"caption":"night\\n\\"sky\\"","year":2026}', 'JSON escaping and stable key order')
+equal(Json.decode('{"enabled":true,"items":[1,-2.5e2,null]}').items[2], -250,
+	'JSON decoder reads numeric exponents')
+equal(Json.decode('{"items":[null]}').items[1], Json.null, 'JSON decoder preserves null values')
+equal(Json.decode('"\\u00e9"'), 'é', 'JSON decoder reads Unicode escapes')
+equal(Json.decode('"\\ud83d\\ude80"'), '🚀', 'JSON decoder reads UTF-16 surrogate pairs')
+equal(Json.encode(Json.decode('{"empty":{},"list":[]}')), '{"empty":{},"list":[]}',
+	'JSON decoder preserves empty object and array values')
 equal(GalleryManifest.build('Photos', { { key = 'photo.jpg', title = 'Night' } }),
 	'{"photos":[{"key":"photo.jpg","title":"Night"}],"title":"Photos","version":1}',
 	'gallery manifest serialization')
+equal(GalleryManifest.reorder('{"version":1,"title":"Photos","photos":[{"id":"a"},{"id":"b"}]}',
+	{ 'b', 'a' }),
+	'{"photos":[{"id":"b"},{"id":"a"}],"title":"Photos","version":1}',
+	'gallery manifest order follows Lightroom published IDs')
+local mergedManifestPhotos = GalleryManifest.mergePhotos({
+	{ id = 'a', title = 'A' }, { id = 'b', title = 'old B' },
+}, {
+	b = { id = 'b', title = 'updated B' },
+	c = { id = 'c', title = 'new C' },
+}, { 'b', 'c' }, { 'c', 'a', 'b' })
+equal(#mergedManifestPhotos, 3, 'manifest merges newly published photos')
+equal(mergedManifestPhotos[1].id, 'c', 'manifest honors Lightroom custom order')
+equal(mergedManifestPhotos[2].title, 'A', 'manifest retains existing photos')
+equal(mergedManifestPhotos[3].title, 'updated B', 'manifest refreshes republishes')
+local manifestAfterDelete = GalleryManifest.mergePhotos(mergedManifestPhotos, nil, nil, nil, { b = true })
+equal(#manifestAfterDelete, 2, 'manifest omits successfully deleted photos')
+equal(PublicationPaths.collectionPrefix({ objectPrefix = '/site/' }, { isDefaultCollection = true }),
+	'site', 'default gallery uses the configured root prefix')
+equal(PublicationPaths.replacePrefix('Trips/Europe/photo.jpg', 'Trips', 'Vacations'),
+	'Vacations/Europe/photo.jpg', 'prefix replacement updates descendants')
+equal(PublicationPaths.replacePrefix('TripsArchive/photo.jpg', 'Trips', 'Vacations'), nil,
+	'prefix replacement leaves similarly named sibling prefixes unchanged')
+equal(PublicationPaths.prefixFromHierarchy({ objectPrefix = '/site/' }, {
+	{ name = 'Trips' }, { name = '2026/Europe' },
+}, 'Smart Picks'), 'site/Trips/2026-Europe/Smart Picks',
+	'nested smart galleries map to safe S3 prefixes')
+equal(PublicationPaths.prefixFromHierarchy({ objectPrefix = 'site' }, {
+	{ name = 'Trips', remoteCollectionId = 'site/Trips' },
+	{ name = 'Europe', remoteCollectionId = 'site/Trips/Europe' },
+}, 'Favorites'), 'site/Trips/Europe/Favorites',
+	'nested collection set remote IDs are treated as full prefixes')
+equal(PublicationPaths.collectionPrefix({ objectPrefix = 'site' }, {
+	name = 'Renamed', parents = { { name = 'Trips' } }, remoteId = '/site/Trips/Old/',
+}), 'site/Trips/Old', 'stored remote gallery prefix remains stable')
+equal(PublicationPaths.objectKey({ objectPrefix = 'site' }, {
+	name = 'Smart Picks', isSmartCollection = true, parents = { { name = 'Trips' } },
+}, '42/3', 'IMG 1.jpg'), 'site/Trips/Smart Picks/photo-42-3/IMG 1.jpg',
+	'photo objects are scoped to their smart gallery hierarchy')
+equal(PublicationPaths.thumbnailKey('site/Trips/photo-42/image.jpg'),
+	'site/Trips/photo-42/thumbnail.jpg', 'thumbnail shares the photo object directory')
 
 for field in pairs(validSettings) do
 	local incomplete = {}
@@ -238,6 +303,37 @@ equal(#allObjects.objects, 2, 'list pagination accumulates objects')
 equal(allObjects.objects[2].key, 'b', 'list pagination preserves page order')
 equal(pageRequests[2]:find('continuation-token=token%20%2B%2F%3D', 1, true) ~= nil,
 	true, 'continuation token is encoded in the next request')
+
+local incompleteListingS3 = S3Client.new {
+	endpoint = 'https://storage.example.test', region = 'us-east-1', bucket = 'photos',
+	accessKeyId = 'AKIDEXAMPLE', secretAccessKey = 'secret', crypto = realCrypto,
+	clock = function() return '20260504T120000Z' end,
+	xml = { parseListObjects = function()
+		return { objects = {}, commonPrefixes = {}, isTruncated = true }
+	end },
+	http = { request = function() return { status = 200, body = '<ListBucketResult/>' } end },
+}
+local incompleteListing, incompleteListingError = incompleteListingS3:listObjectsAll('folder/')
+equal(incompleteListing, nil, 'truncated listing without a token must fail')
+equal(incompleteListingError.message, 'S3 returned a truncated listing without a continuation token',
+	'incomplete listing reports a protocol error')
+
+local repeatedPages = 0
+local repeatedTokenS3 = S3Client.new {
+	endpoint = 'https://storage.example.test', region = 'us-east-1', bucket = 'photos',
+	accessKeyId = 'AKIDEXAMPLE', secretAccessKey = 'secret', crypto = realCrypto,
+	clock = function() return '20260504T120000Z' end,
+	xml = { parseListObjects = function()
+		repeatedPages = repeatedPages + 1
+		return { objects = {}, commonPrefixes = {}, isTruncated = true, nextContinuationToken = 'repeat' }
+	end },
+	http = { request = function() return { status = 200, body = '<ListBucketResult/>' } end },
+}
+local repeatedListing, repeatedTokenError = repeatedTokenS3:listObjectsAll('folder/')
+equal(repeatedListing, nil, 'repeated pagination token must fail instead of looping')
+equal(repeatedTokenError.message, 'S3 repeated a continuation token while listing objects',
+	'repeated token reports a protocol error')
+equal(repeatedPages, 2, 'repeated token stops pagination immediately')
 
 local requestCount, waited = 0, 0
 local retryingS3 = S3Client.new {

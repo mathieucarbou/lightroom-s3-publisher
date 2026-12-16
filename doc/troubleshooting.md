@@ -2,7 +2,7 @@
 
 ## Plug-in does not load
 
-Check Plug-in Manager for the file and line reported by Lightroom. Confirm that the selected directory is a generated `S3Publisher.lrdevplugin` bundle containing both `Info.lua` and `ProviderProfiles.lua` at its root. For development, load `build/package/development-plugin/S3Publisher.lrdevplugin`; the source directory `S3Publisher.lrdevplugin/` in the checkout is not a self-contained Lightroom bundle.
+Check Plug-in Manager for the file and line reported by Lightroom. Confirm that the selected directory is a self-contained `S3Publisher.lrdevplugin` bundle containing both `Info.lua` and `ProviderProfiles.lua` at its root. After editing `src/` modules, run `make sync-plugin` before reloading the checked-in bundle. You can also load the generated bundle at `build/package/development-plugin/S3Publisher.lrdevplugin` after running `make package`.
 
 ## Authentication fails
 

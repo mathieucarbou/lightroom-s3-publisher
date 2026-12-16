@@ -1,4 +1,4 @@
-.PHONY: check lint test package package-zxp verify-zxp
+.PHONY: check lint test sync-plugin package package-zxp verify-zxp
 
 VERSION ?= 1.0.0
 ZXP_PLATFORM ?= macos
@@ -12,6 +12,9 @@ lint:
 
 test:
 	lua tests/run.lua
+
+sync-plugin:
+	sh scripts/sync-plugin-modules.sh
 
 package:
 	sh scripts/package.sh $(VERSION)

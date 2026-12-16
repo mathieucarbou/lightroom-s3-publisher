@@ -1,64 +1,21 @@
 local LrApplication = import 'LrApplication'
+local LrDialogs = import 'LrDialogs'
 local LrFileUtils = import 'LrFileUtils'
 local LrPathUtils = import 'LrPathUtils'
 local LrTasks = import 'LrTasks'
+local PublicationPaths = require 'PublicationPaths'
 
 local PublishServiceProvider = {}
-
-local function safeSegment(value)
-	value = tostring(value or ''):gsub('[/\\]+', '-')
-	value = value:gsub('[%c]', ''):gsub('^%s+', ''):gsub('%s+$', '')
-	if value == '' or value == '.' or value == '..' then return '_' end
-	return value
-end
-
-local function trimPrefix(value)
-	return (tostring(value or ''):gsub('^/+', ''):gsub('/+$', ''))
-end
-
-local function appendPath(prefix, segment)
-	segment = safeSegment(segment)
-	if prefix == '' then return segment end
-	return prefix .. '/' .. segment
-end
-
-local function prefixFromHierarchy(settings, parents, name)
-	local prefix = trimPrefix(settings.objectPrefix)
-	for _, parent in ipairs(parents or {}) do
-		if parent.remoteCollectionId and parent.remoteCollectionId ~= '' then
-			prefix = trimPrefix(parent.remoteCollectionId)
-		else
-			prefix = appendPath(prefix, parent.name)
-		end
-	end
-	if name and name ~= '' then prefix = appendPath(prefix, name) end
-	return prefix
-end
-
-local function collectionPrefix(settings, collectionInfo)
-	if not collectionInfo or collectionInfo.isDefaultCollection then
-		return trimPrefix(settings.objectPrefix)
-	end
-	if collectionInfo.remoteId and collectionInfo.remoteId ~= '' then
-		return trimPrefix(collectionInfo.remoteId)
-	end
-	return prefixFromHierarchy(settings, collectionInfo.parents, collectionInfo.name)
-end
-
-local function objectKey(settings, collectionInfo, photoId, fileName)
-	local prefix = collectionPrefix(settings, collectionInfo)
-	prefix = appendPath(prefix, 'photo-' .. safeSegment(photoId))
-	return appendPath(prefix, fileName)
-end
+local trimPrefix = PublicationPaths.trimPrefix
+local replacePrefix = PublicationPaths.replacePrefix
+local prefixFromHierarchy = PublicationPaths.prefixFromHierarchy
+local collectionPrefix = PublicationPaths.collectionPrefix
+local objectKey = PublicationPaths.objectKey
+local thumbnailKey = PublicationPaths.thumbnailKey
 
 local function publicUrl(settings, key)
 	if not settings.publicBaseUrl or settings.publicBaseUrl == '' then return nil end
 	return settings.publicBaseUrl:gsub('/+$', '') .. '/' .. require('Uri').encode(key, false)
-end
-
-local function thumbnailKey(photoKey)
-	local directory = photoKey:match('^(.*)/[^/]+$')
-	return (directory and directory .. '/' or '') .. 'thumbnail.jpg'
 end
 
 local function renderThumbnail(photo, width, height)
@@ -140,14 +97,18 @@ local function formatError(err)
 	return tostring(err or 'S3 request failed')
 end
 
-local function manifestPhoto(publishedPhoto, settings)
-	local photo = publishedPhoto:getPhoto()
-	local key = publishedPhoto:getRemoteId()
+local function deleteObjectIfPresent(client, key)
+	local response, err = client:deleteObject(key)
+	if response or (type(err) == 'table' and err.status == 404) then return true end
+	error(formatError(err))
+end
+
+local function manifestPhoto(photo, key, settings)
 	local item = {
 		id = tostring(key),
 		fileName = photo:getRawMetadata('fileName'),
 		localIdentifier = photo.localIdentifier,
-		url = publishedPhoto:getRemoteUrl() or publicUrl(settings, key),
+		url = publicUrl(settings, key),
 		thumbnailKey = settings.generateThumbnails ~= false and thumbnailKey(key) or nil,
 		thumbnailUrl = settings.generateThumbnails ~= false and publicUrl(settings, thumbnailKey(key)) or nil,
 	}
@@ -158,34 +119,27 @@ local function manifestPhoto(publishedPhoto, settings)
 	return item
 end
 
-local function manifestPhotos(publishedPhotos, settings, remoteIdSequence, omitIds)
-	local byId, naturalOrder = {}, {}
+local function manifestPhotos(publishedPhotos, settings, remoteIdSequence, omitIds, updates, updateOrder)
+	local existing = {}
 	for _, publishedPhoto in ipairs(publishedPhotos) do
 		local remoteId = tostring(publishedPhoto:getRemoteId() or '')
-		if remoteId ~= '' and not (omitIds and omitIds[remoteId]) then
-			byId[remoteId] = manifestPhoto(publishedPhoto, settings)
-			naturalOrder[#naturalOrder + 1] = remoteId
+		if remoteId ~= '' then
+			existing[#existing + 1] = manifestPhoto(publishedPhoto:getPhoto(), remoteId, settings)
 		end
 	end
-	local order = remoteIdSequence or naturalOrder
-	local result, included = {}, {}
-	for _, remoteId in ipairs(order) do
-		remoteId = tostring(remoteId)
-		if byId[remoteId] and not included[remoteId] then
-			result[#result + 1] = byId[remoteId]
-			included[remoteId] = true
-		end
-	end
-	for _, remoteId in ipairs(naturalOrder) do
-		if byId[remoteId] and not included[remoteId] then
-			result[#result + 1] = byId[remoteId]
-		end
-	end
-	return result
+	return require('GalleryManifest').mergePhotos(existing, updates, updateOrder, remoteIdSequence, omitIds)
 end
 
-local function writeManifest(client, settings, prefix, title, photos, remoteIdSequence, omitIds)
-	local items = manifestPhotos(photos, settings, remoteIdSequence, omitIds)
+local function writeManifest(client, settings, prefix, title, photos, remoteIdSequence, omitIds, updates, updateOrder)
+	local items = manifestPhotos(photos, settings, remoteIdSequence, omitIds, updates, updateOrder)
+	local data = require('GalleryManifest').build(title or 'Published Photos', items)
+	local manifestKey = prefix == '' and 'gallery.json' or (prefix .. '/gallery.json')
+	local response, err = client:putObjectData(manifestKey, data, 'application/json; charset=utf-8')
+	if not response then error(formatError(err)) end
+	return publicUrl(settings, manifestKey)
+end
+
+local function writeManifestItems(client, settings, prefix, title, items)
 	local data = require('GalleryManifest').build(title or 'Published Photos', items)
 	local manifestKey = prefix == '' and 'gallery.json' or (prefix .. '/gallery.json')
 	local response, err = client:putObjectData(manifestKey, data, 'application/json; charset=utf-8')
@@ -201,41 +155,105 @@ local function setCollectionRemoteId(collection, remoteId, remoteUrl)
 	end, { title = 'Update S3 published collection' })
 end
 
-local function updateDescendantIds(collection, oldPrefix, newPrefix, settings, client)
-	local collectionsToRewrite = {}
-	local function updateObject(item, isSet)
-		local oldId = item:getRemoteId()
-		if oldId and oldId:sub(1, #oldPrefix) == oldPrefix then
-			local newId = newPrefix .. oldId:sub(#oldPrefix + 1)
-			item:setRemoteId(newId)
-			local url = publicUrl(settings, newId)
-			if url then item:setRemoteUrl(url) end
-		end
-		if isSet then
-			for _, childSet in ipairs(item:getChildCollectionSets()) do updateObject(childSet, true) end
-			for _, childCollection in ipairs(item:getChildCollections()) do updateObject(childCollection, false) end
-		else
-			collectionsToRewrite[#collectionsToRewrite + 1] = item
-			for _, photo in ipairs(item:getPublishedPhotos()) do
-				local photoId = photo:getRemoteId()
-				if photoId and photoId:sub(1, #oldPrefix) == oldPrefix then
-					local newPhotoId = newPrefix .. photoId:sub(#oldPrefix + 1)
-					photo:setRemoteId(newPhotoId)
-					local url = publicUrl(settings, newPhotoId)
-					if url then photo:setRemoteUrl(url) end
-				end
+local function ensureParentSetRemoteIds(settings, publishedCollection)
+	if not publishedCollection or type(publishedCollection.getParent) ~= 'function' then return end
+	local parents = {}
+	local parent = publishedCollection:getParent()
+	while parent do
+		parents[#parents + 1] = parent
+		parent = parent:getParent()
+	end
+
+	local hierarchy = {}
+	for index = #parents, 1, -1 do
+		local collectionSet = parents[index]
+		local remoteId = collectionSet:getRemoteId()
+		local parentInfo = { name = collectionSet:getName(), remoteCollectionId = remoteId }
+		hierarchy[#hierarchy + 1] = parentInfo
+		if not remoteId or tostring(remoteId) == '' then
+			local newRemoteId = prefixFromHierarchy(settings, hierarchy)
+			if newRemoteId ~= '' then
+				setCollectionRemoteId(collectionSet, newRemoteId,
+					publicUrl(settings, newRemoteId .. '/'))
+				parentInfo.remoteCollectionId = newRemoteId
 			end
 		end
 	end
+end
+
+local function collectMovePlan(collection, oldPrefix, newPrefix, settings)
+	local plan = { collections = {}, photos = {}, manifests = {} }
+	local function collectObject(item, isSet)
+		local oldId = item:getRemoteId()
+		local newId = replacePrefix(oldId, oldPrefix, newPrefix)
+		if newId then
+			plan.collections[#plan.collections + 1] = { item = item, id = newId, isSet = isSet }
+		end
+		if isSet then
+			for _, childSet in ipairs(item:getChildCollectionSets()) do collectObject(childSet, true) end
+			for _, childCollection in ipairs(item:getChildCollections()) do collectObject(childCollection, false) end
+			return
+		end
+
+		local items = {}
+		for _, photo in ipairs(item:getPublishedPhotos()) do
+			local oldPhotoId = photo:getRemoteId()
+			local newPhotoId = replacePrefix(oldPhotoId, oldPrefix, newPrefix)
+			if oldPhotoId and not newPhotoId then
+				error('Cannot move the S3 gallery because a published photo is outside its gallery prefix')
+			end
+			if oldPhotoId and newPhotoId then
+				items[#items + 1] = manifestPhoto(photo:getPhoto(), newPhotoId, settings)
+				if newPhotoId ~= oldPhotoId then
+					plan.photos[#plan.photos + 1] = { item = photo, id = newPhotoId }
+				end
+			end
+		end
+		if #items > 0 and not newId then
+			error('Cannot move the S3 gallery because a published collection has no stored gallery prefix')
+		end
+		local prefix = trimPrefix(newId)
+		if prefix ~= '' then
+			plan.manifests[#plan.manifests + 1] = {
+				prefix = prefix,
+				title = item:getName(),
+				photos = items,
+			}
+		end
+	end
+
 	local catalog = collection.catalog
 	catalog:withPrivateWriteAccessDo(function()
-		updateObject(collection, type(collection.getChildCollections) == 'function')
+		collectObject(collection, type(collection.getChildCollections) == 'function')
+	end, { title = 'Plan S3 collection path update' })
+	return plan
+end
+
+local function updateDescendantIds(collection, plan, settings)
+	local catalog = collection.catalog
+	catalog:withPrivateWriteAccessDo(function()
+		for _, change in ipairs(plan.collections) do
+			change.item:setRemoteId(change.id)
+			local url = change.isSet
+				and publicUrl(settings, change.id .. '/')
+				or publicUrl(settings, change.id .. '/gallery.json')
+			if url then change.item:setRemoteUrl(url) end
+		end
+		for _, change in ipairs(plan.photos) do
+			change.item:setRemoteId(change.id)
+			local url = publicUrl(settings, change.id)
+			if url then change.item:setRemoteUrl(url) end
+		end
 	end, { title = 'Update S3 collection paths' })
-	for _, publishedCollection in ipairs(collectionsToRewrite) do
-		local prefix = trimPrefix(publishedCollection:getRemoteId())
-		writeManifest(client, settings, prefix, publishedCollection:getName(),
-			publishedCollection:getPublishedPhotos())
+end
+
+local function cleanupMoveTargets(client, targetKeys)
+	local failures = 0
+	for key in pairs(targetKeys) do
+		local ok = pcall(deleteObjectIfPresent, client, key)
+		if not ok then failures = failures + 1 end
 	end
+	return failures
 end
 
 local function movePrefix(settings, info)
@@ -243,18 +261,68 @@ local function movePrefix(settings, info)
 	if oldPrefix == '' then return end
 	local newPrefix = prefixFromHierarchy(settings, info.parents, info.name)
 	if newPrefix == oldPrefix then return end
+	if replacePrefix(newPrefix, oldPrefix, newPrefix) then
+		error('A gallery cannot be moved inside its own S3 prefix')
+	end
 	local client = require('ExportServiceProviderClient').new(settings)
 	local listing, err = client:listObjectsAll(oldPrefix .. '/')
 	if not listing then error(formatError(err)) end
+	local sourceKeys, targetKeys, cleanupTargets = {}, {}, {}
+	for _, object in ipairs(listing.objects) do sourceKeys[object.key] = true end
+	local targetListing, targetErr = client:listObjectsAll(newPrefix .. '/')
+	if not targetListing then error(formatError(targetErr)) end
+	for _, object in ipairs(targetListing.objects) do targetKeys[object.key] = true end
+	local keyMoves = {}
 	for _, object in ipairs(listing.objects) do
-		local suffix = object.key:sub(#oldPrefix + 2)
-		local response, copyErr = client:copyObject(object.key, newPrefix .. '/' .. suffix)
-		if not response then error(formatError(copyErr)) end
+		local targetKey = replacePrefix(object.key, oldPrefix, newPrefix)
+		if not targetKey then error('S3 returned an object outside the gallery prefix') end
+		if targetKey ~= object.key and (sourceKeys[targetKey] or targetKeys[targetKey]) then
+			error('Cannot move the S3 gallery because destination object already exists: ' .. targetKey)
+		end
+		keyMoves[#keyMoves + 1] = { source = object.key, target = targetKey }
 	end
-	updateDescendantIds(info.publishedCollection, oldPrefix, newPrefix, settings, client)
+	local plan = collectMovePlan(info.publishedCollection, oldPrefix, newPrefix, settings)
+	for _, manifest in ipairs(plan.manifests) do
+		local manifestKey = manifest.prefix == '' and 'gallery.json' or (manifest.prefix .. '/gallery.json')
+		if sourceKeys[manifestKey] then
+			error('Cannot move the S3 gallery because destination overlaps a source object: ' .. manifestKey)
+		end
+		if targetKeys[manifestKey] then
+			error('Cannot move the S3 gallery because destination object already exists: ' .. manifestKey)
+		end
+		keyMoves[#keyMoves + 1] = { source = nil, target = manifestKey }
+	end
+	local ok, failure = pcall(function()
+		for _, move in ipairs(keyMoves) do
+			if move.source then
+				if move.target ~= move.source then cleanupTargets[move.target] = true end
+				local response, copyErr = client:copyObject(move.source, move.target)
+				if not response then error(formatError(copyErr)) end
+			end
+		end
+		for _, manifest in ipairs(plan.manifests) do
+			local manifestKey = manifest.prefix .. '/gallery.json'
+			if not sourceKeys[manifestKey] then cleanupTargets[manifestKey] = true end
+			writeManifestItems(client, settings, manifest.prefix, manifest.title, manifest.photos)
+		end
+		updateDescendantIds(info.publishedCollection, plan, settings)
+	end)
+	if not ok then
+		local cleanupFailures = cleanupMoveTargets(client, cleanupTargets)
+		if cleanupFailures > 0 then
+			error(tostring(failure) .. '; cleanup of the copied S3 gallery objects also failed')
+		end
+		error(failure)
+	end
+	local deleteFailures = 0
 	for _, object in ipairs(listing.objects) do
-		local response, deleteErr = client:deleteObject(object.key)
-		if not response then error(formatError(deleteErr)) end
+		local ok = pcall(deleteObjectIfPresent, client, object.key)
+		if not ok then deleteFailures = deleteFailures + 1 end
+	end
+	if deleteFailures > 0 then
+		LrDialogs.message('Gallery moved with cleanup warnings',
+			'The new S3 gallery is active, but some objects remain under the previous prefix. Check S3 permissions and remove the old objects when safe.',
+			'warning')
 	end
 end
 
@@ -267,39 +335,67 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 		title = count == 1 and 'Publishing one photo to S3' or ('Publishing ' .. count .. ' photos to S3'),
 	}
 	local info = exportContext.publishedCollectionInfo
+	if info then ensureParentSetRemoteIds(settings, exportContext.publishedCollection) end
 	local prefix = collectionPrefix(settings, info)
 	local includeMetadata = settings.includeMetadata ~= false
+	local manifestUpdates, manifestUpdateOrder = {}, {}
+	local function rememberForManifest(photo, key)
+		key = tostring(key or '')
+		if key == '' then return end
+		if not manifestUpdates[key] then manifestUpdateOrder[#manifestUpdateOrder + 1] = key end
+		manifestUpdates[key] = manifestPhoto(photo, key, settings)
+	end
 
 	for index, rendition in exportContext:renditions { stopIfCanceled = true } do
-		local success, renderedPath = rendition:waitForRender()
 		if progress:isCanceled() then break end
-		if not success then
-			error('Lightroom could not render a photo for S3 publication: ' .. tostring(renderedPath))
+		if rendition.wasSkipped then
+			if rendition.publishedPhotoId then
+				rendition:recordPublishedPhotoId(rendition.publishedPhotoId)
+				rememberForManifest(rendition.photo, rendition.publishedPhotoId)
+			end
+		else
+			local success, renderedPath = rendition:waitForRender()
+			if progress:isCanceled() then
+				if success and renderedPath then LrFileUtils.delete(renderedPath) end
+				break
+			end
+			if not success then
+				error('Lightroom could not render a photo for S3 publication: ' .. tostring(renderedPath))
+			end
+			local targetKey = rendition.publishedPhotoId or objectKey(settings, info,
+				rendition.photo.localIdentifier, LrPathUtils.leafName(renderedPath))
+			local ok, failure = pcall(function()
+				local attributes = LrFileUtils.fileAttributes(renderedPath)
+				local size = attributes and attributes.fileSize
+				if not size then error('Lightroom did not provide the rendered photo file size') end
+				local metadata = includeMetadata and photoMetadata(rendition.photo) or {}
+				local response, err = client:putObject(targetKey, renderedPath, size, metadata, 'image/jpeg')
+				if not response then error(formatError(err)) end
+				if settings.generateThumbnails ~= false then
+					local dimension = math.max(64, math.min(2000, tonumber(settings.thumbnailSize) or 400))
+					local thumbData = renderThumbnail(rendition.photo, dimension, dimension)
+					local thumbResponse, thumbErr = client:putObjectData(thumbnailKey(targetKey), thumbData, 'image/jpeg')
+					if not thumbResponse then error(formatError(thumbErr)) end
+				else
+					deleteObjectIfPresent(client, thumbnailKey(targetKey))
+				end
+			end)
+			LrFileUtils.delete(renderedPath)
+			if not ok then error(failure) end
+			rendition:recordPublishedPhotoId(targetKey)
+			local url = publicUrl(settings, targetKey)
+			if url then rendition:recordPublishedPhotoUrl(url) end
+			rememberForManifest(rendition.photo, targetKey)
 		end
-		local targetKey = rendition.publishedPhotoId or objectKey(settings, info,
-			rendition.photo.localIdentifier, LrPathUtils.leafName(renderedPath))
-		local size = LrFileUtils.fileAttributes(renderedPath).fileSize
-		local metadata = includeMetadata and photoMetadata(rendition.photo) or {}
-		local response, err = client:putObject(targetKey, renderedPath, size, metadata, 'image/jpeg')
-		LrFileUtils.delete(renderedPath)
-		if not response then error(formatError(err)) end
-		if settings.generateThumbnails ~= false then
-			local dimension = math.max(64, math.min(2000, tonumber(settings.thumbnailSize) or 400))
-			local thumbData = renderThumbnail(rendition.photo, dimension, dimension)
-			local thumbResponse, thumbErr = client:putObjectData(thumbnailKey(targetKey), thumbData, 'image/jpeg')
-			if not thumbResponse then error(formatError(thumbErr)) end
-		end
-		rendition:recordPublishedPhotoId(targetKey)
-		local url = publicUrl(settings, targetKey)
-		if url then rendition:recordPublishedPhotoUrl(url) end
 		progress:setPortionComplete(index, count)
 	end
 
 	if info then
 		if prefix ~= '' then session:recordRemoteCollectionId(prefix) end
 		local collection = exportContext.publishedCollection
-		local photos = collection:getPublishedPhotos()
-		local manifestUrl = writeManifest(client, settings, prefix, info.name, photos)
+		local photos = collection and collection:getPublishedPhotos() or {}
+		local manifestUrl = writeManifest(client, settings, prefix, info.name, photos,
+			nil, nil, manifestUpdates, manifestUpdateOrder)
 		if manifestUrl then session:recordRemoteCollectionUrl(manifestUrl) end
 	end
 	progress:done()
@@ -310,16 +406,16 @@ function PublishServiceProvider.deletePhotosFromPublishedCollection(settings, re
 	local deletedIds = {}
 	local collection = LrApplication.activeCatalog():getPublishedCollectionByLocalIdentifier(localCollectionId)
 	local publishedPhotos = collection and collection:getPublishedPhotos() or {}
-	local prefix = collection and trimPrefix(collection:getRemoteId()) or ''
+	local collectionInfo = collection and collection:getCollectionInfoSummary()
+	local prefix = ''
+	if collectionInfo and collectionInfo.isDefaultCollection then
+		prefix = trimPrefix(settings.objectPrefix)
+	elseif collectionInfo then
+		prefix = trimPrefix(collectionInfo.remoteId or collection:getRemoteId())
+	end
 	for _, remoteId in ipairs(remoteIds) do
-		local response, err = client:deleteObject(remoteId)
-		if not response and not (type(err) == 'table' and err.status == 404) then
-			error(formatError(err))
-		end
-		local thumbnailResponse, thumbnailErr = client:deleteObject(thumbnailKey(tostring(remoteId)))
-		if not thumbnailResponse and not (type(thumbnailErr) == 'table' and thumbnailErr.status == 404) then
-			error(formatError(thumbnailErr))
-		end
+		deleteObjectIfPresent(client, remoteId)
+		deleteObjectIfPresent(client, thumbnailKey(tostring(remoteId)))
 		deletedIds[tostring(remoteId)] = true
 		if collection then writeManifest(client, settings, prefix, collection:getName(), publishedPhotos, nil, deletedIds) end
 		deletedCallback(remoteId)
@@ -333,12 +429,6 @@ function PublishServiceProvider.deletePublishedCollection(settings, info)
 	if not deleted then error(formatError(err)) end
 end
 
-function PublishServiceProvider.endDialogForCollectionSetSettings(settings, info)
-	if info.why ~= 'ok' or not info.publishedCollectionSet then return end
-	local remoteId = prefixFromHierarchy(settings, info.parents, info.name)
-	setCollectionRemoteId(info.publishedCollectionSet, remoteId, publicUrl(settings, remoteId .. '/'))
-end
-
 function PublishServiceProvider.renamePublishedCollection(settings, info)
 	movePrefix(settings, info)
 end
@@ -348,11 +438,22 @@ function PublishServiceProvider.reparentPublishedCollection(settings, info)
 end
 
 function PublishServiceProvider.imposeSortOrderOnPublishedCollection(settings, info, remoteIdSequence)
-	local collection = info.publishedCollection
-	if not collection then return end
-	local prefix = trimPrefix(info.remoteId or collection:getRemoteId())
+	local remoteId = info.remoteCollectionId
+	if not remoteId or remoteId == '' then
+		remoteId = prefixFromHierarchy(settings, info.parents, info.name)
+	end
+	local prefix = trimPrefix(remoteId)
+	local manifestKey = prefix == '' and 'gallery.json' or (prefix .. '/gallery.json')
 	local client = require('ExportServiceProviderClient').new(settings)
-	writeManifest(client, settings, prefix, info.name, collection:getPublishedPhotos(), remoteIdSequence)
+	local response, err = client:getObject(manifestKey)
+	if not response then error(formatError(err)) end
+	local ok, sortedManifest = pcall(function()
+		return require('GalleryManifest').reorder(response.body, remoteIdSequence or {})
+	end)
+	if not ok then error('Could not update the gallery order: ' .. tostring(sortedManifest)) end
+	local saved, saveErr = client:putObjectData(manifestKey, sortedManifest,
+		'application/json; charset=utf-8')
+	if not saved then error(formatError(saveErr)) end
 end
 
 function PublishServiceProvider.metadataThatTriggersRepublish()
@@ -360,7 +461,8 @@ function PublishServiceProvider.metadataThatTriggersRepublish()
 end
 
 function PublishServiceProvider.shouldDeletePhotosFromServiceOnDeleteFromCatalog()
-	return 'delete'
+	-- Let Lightroom ask for confirmation before deleting the S3 copy.
+	return nil
 end
 
 function PublishServiceProvider.getCollectionBehaviorInfo()
@@ -379,5 +481,11 @@ function PublishServiceProvider.validatePublishedCollectionName(name)
 end
 
 PublishServiceProvider.supportsCustomSortOrder = true
+PublishServiceProvider.titleForPublishedCollection = 'Gallery'
+PublishServiceProvider.titleForPublishedCollection_standalone = 'Gallery'
+PublishServiceProvider.titleForPublishedCollectionSet = 'Gallery Folder'
+PublishServiceProvider.titleForPublishedCollectionSet_standalone = 'Gallery Folder'
+PublishServiceProvider.titleForPublishedSmartCollection = 'Smart Gallery'
+PublishServiceProvider.titleForPublishedSmartCollection_standalone = 'Smart Gallery'
 
 return PublishServiceProvider

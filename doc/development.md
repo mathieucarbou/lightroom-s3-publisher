@@ -12,7 +12,7 @@ This compiles project Lua files and runs unit cases, including the AWS SigV4 vec
 
 ## Lightroom iteration
 
-Run `make package VERSION=1.0.0`, then load `build/package/development-plugin/S3Publisher.lrdevplugin` in Plug-in Manager. Lightroom's SDK calls, UI, HTTP transport, task scheduler, and secure password storage are only available inside Lightroom Classic.
+Run `make sync-plugin` after editing modules under `src/`, then load `S3Publisher.lrdevplugin` in Plug-in Manager. You can also run `make package VERSION=1.0.0` and load the isolated `build/package/development-plugin/S3Publisher.lrdevplugin` bundle. Lightroom's SDK calls, UI, HTTP transport, task scheduler, and secure password storage are only available inside Lightroom Classic.
 
 Use **Library → Plug-in Extras → Lightroom S3 Publisher: Run Self-Test** to check the native SHA-256/HMAC implementation, URI encoding, and AWS SigV4 vector. Use **Test connection** in Publish Manager to verify bucket listing with the configured provider credentials.
 

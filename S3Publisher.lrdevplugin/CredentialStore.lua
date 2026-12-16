@@ -17,14 +17,8 @@ end
 
 function CredentialStore.store(accessKeyId, secretAccessKey, sessionToken)
 	assert(accessKeyId and accessKeyId ~= '', 'access key ID is required before storing credentials')
-	if secretAccessKey and secretAccessKey ~= '' then
-		LrPasswords.store(key(accessKeyId, 'secret'), secretAccessKey)
-	end
-	if sessionToken and sessionToken ~= '' then
-		LrPasswords.store(key(accessKeyId, 'session'), sessionToken)
-	elseif sessionToken == '' then
-		LrPasswords.store(key(accessKeyId, 'session'), '')
-	end
+	LrPasswords.store(key(accessKeyId, 'secret'), secretAccessKey or '')
+	LrPasswords.store(key(accessKeyId, 'session'), sessionToken or '')
 end
 
 function CredentialStore.clear(accessKeyId)
