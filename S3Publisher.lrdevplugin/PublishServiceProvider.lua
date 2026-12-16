@@ -139,6 +139,10 @@ local function formatError(err)
 					if parsed.code then details[#details + 1] = parsed.code end
 					if parsed.message then details[#details + 1] = parsed.message end
 					if parsed.requestId then details[#details + 1] = 'request ' .. parsed.requestId end
+					if parsed.code == 'SignatureDoesNotMatch' and err.requestInfo then
+						details[#details + 1] = 'object ' .. tostring(err.requestInfo.objectKey or '')
+						details[#details + 1] = 'signed headers ' .. tostring(err.requestInfo.signedHeaders or '')
+					end
 				end
 			end
 			return 'S3 request failed with HTTP ' .. tostring(err.status)
@@ -1154,6 +1158,7 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 		progress:setPortionComplete(progressDone, progressTotal)
 	end
 	local manifestUpdates, manifestUpdateOrder, manifestOmitIds = {}, {}, {}
+	local metadataFallbackCount = 0
 	local function rememberForManifest(photo, key, variants)
 		key = tostring(key or '')
 		if key == '' then return end
@@ -1207,6 +1212,7 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 				local contentType = MimeTypes.forFileName(renderedPath)
 				local response, err = client:putObject(targetKey, renderedPath, size, metadata, contentType)
 				if not response then error(formatError(err)) end
+				if response.metadataHeadersOmitted then metadataFallbackCount = metadataFallbackCount + 1 end
 				stepProgress()
 				variants = renderAndUploadVariants(rendition.photo, settings, targetKey,
 					client, metadata, stepProgress)
@@ -1242,6 +1248,11 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 		writeCollectionIndex(client, settings, collection.catalog)
 	end
 	progress:done()
+	if metadataFallbackCount > 0 then
+		LrDialogs.message('Published with metadata fallback', string.format(
+			'R2 rejected object metadata headers for %d photo(s). Their metadata is still included in gallery.json.',
+			metadataFallbackCount))
+	end
 end
 
 function PublishServiceProvider.deletePhotosFromPublishedCollection(settings, remoteIds, deletedCallback, localCollectionId)

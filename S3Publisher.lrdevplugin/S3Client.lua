@@ -125,6 +125,14 @@ function S3Client:request(method, objectKey, parameters, body, requestHeaders, p
 			response = nil
 		end
 		if not retryable or attempt == maxRetries then
+		if type(err) == 'table' then
+			err.requestInfo = {
+				method = method,
+				objectKey = objectKey,
+				canonicalUri = target.canonicalUri,
+				signedHeaders = authorization:match('SignedHeaders=([^,]+)'),
+			}
+		end
 			return nil, err or 'HTTP request failed'
 		end
 		if self.options.http.wait then
@@ -134,6 +142,37 @@ function S3Client:request(method, objectKey, parameters, body, requestHeaders, p
 	return nil, err or 'HTTP request failed'
 end
 
+local function base64(value)
+	local alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+	local encoded = {}
+	for index = 1, #value, 3 do
+		local first = string.byte(value, index)
+		local second = string.byte(value, index + 1)
+		local third = string.byte(value, index + 2)
+		local combined = first * 65536 + (second or 0) * 256 + (third or 0)
+		local a = math.floor(combined / 262144) % 64 + 1
+		local b = math.floor(combined / 4096) % 64 + 1
+		local c = math.floor(combined / 64) % 64 + 1
+		local d = combined % 64 + 1
+		encoded[#encoded + 1] = string.sub(alphabet, a, a)
+		encoded[#encoded + 1] = string.sub(alphabet, b, b)
+		encoded[#encoded + 1] = second and string.sub(alphabet, c, c) or '='
+		encoded[#encoded + 1] = third and string.sub(alphabet, d, d) or '='
+	end
+	return table.concat(encoded)
+end
+
+local function metadataHeaderValue(value)
+	value = tostring(value)
+	for index = 1, #value do
+		local byte = string.byte(value, index)
+		if byte < 32 or byte > 126 then
+			return '=?UTF-8?B?' .. base64(value) .. '?='
+		end
+	end
+	return value
+end
+
 function S3Client:putObject(objectKey, filePath, size, metadata, contentType)
 	local headers = {
 		['content-length'] = tostring(size),
@@ -141,13 +180,28 @@ function S3Client:putObject(objectKey, filePath, size, metadata, contentType)
 	}
 	for name, value in pairs(metadata or {}) do
 		local safeName = string.lower(name):gsub('[^%w%-]', '-')
-		headers['x-amz-meta-' .. safeName] = tostring(value):gsub('[%c]', ' ')
+		headers['x-amz-meta-' .. safeName] = metadataHeaderValue(tostring(value):gsub('[%c]', ' '))
 	end
-	return self:request('PUT', objectKey, nil, {
+	local body = {
 		kind = 'file',
 		path = filePath,
 		size = size,
-	}, headers, 'UNSIGNED-PAYLOAD')
+	}
+	local response, err = self:request('PUT', objectKey, nil, body, headers, 'UNSIGNED-PAYLOAD')
+	local signatureMismatch = type(err) == 'table' and err.status == 403
+		and type(err.body) == 'string' and err.body:find('SignatureDoesNotMatch', 1, true)
+	if response or not signatureMismatch or not next(metadata or {}) then return response, err end
+
+	-- S3-compatible services and HTTP stacks do not handle non-ASCII custom
+	-- metadata headers consistently. Retry once without optional object metadata;
+	-- the full metadata remains in gallery.json.
+	local fallbackHeaders = {
+		['content-length'] = tostring(size),
+		['content-type'] = contentType or 'application/octet-stream',
+	}
+	response, err = self:request('PUT', objectKey, nil, body, fallbackHeaders, 'UNSIGNED-PAYLOAD')
+	if response then response.metadataHeadersOmitted = true end
+	return response, err
 end
 
 function S3Client:putObjectData(objectKey, data, contentType)

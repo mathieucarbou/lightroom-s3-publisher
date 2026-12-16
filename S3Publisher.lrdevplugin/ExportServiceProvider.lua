@@ -3,6 +3,7 @@ local VariantPresets = require 'VariantPresets'
 local PublishServiceProvider = require 'PublishServiceProvider'
 local LrDialogs = import 'LrDialogs'
 local LrLogger = import 'LrLogger'
+local LrPrefs = import 'LrPrefs'
 local LrProgressScope = import 'LrProgressScope'
 local LrTasks = import 'LrTasks'
 local LrView = import 'LrView'
@@ -15,6 +16,7 @@ local provider = {}
 local maintenanceQueue = {}
 local maintenanceQueued = {}
 local maintenanceWorkerRunning = false
+local videoSettingMigrationPreference = 'videoIncludeSettingMigrated'
 for name, value in pairs(PublishServiceProvider) do
 	provider[name] = value
 end
@@ -46,7 +48,15 @@ provider.exportPresetFields = {
 
 function provider.startDialog(propertyTable)
 	VariantPresets.applyDefaults(propertyTable)
-	if propertyTable.LR_includeVideoFiles == nil then propertyTable.LR_includeVideoFiles = true end
+	local pluginPrefs = LrPrefs.prefsForPlugin()
+	if not pluginPrefs[videoSettingMigrationPreference] then
+		-- Existing publish services predate this field and may have saved the
+		-- Lightroom default (videos excluded). Enable source-video publishing
+		-- once during migration; the user can still turn it off in the Video UI.
+		propertyTable.LR_includeVideoFiles = true
+	elseif propertyTable.LR_includeVideoFiles == nil then
+		propertyTable.LR_includeVideoFiles = true
+	end
 	if propertyTable.variantJpegQuality == nil then propertyTable.variantJpegQuality = 90 end
 	local credentialStore = require 'CredentialStore'
 	propertyTable.secretAccessKey, propertyTable.sessionToken = credentialStore.retrieve(propertyTable.accessKeyId)
@@ -75,6 +85,9 @@ function provider.endDialog(propertyTable, reason)
 			credentialStore.store(propertyTable.accessKeyId,
 				propertyTable.secretAccessKey, propertyTable.sessionToken)
 		end
+	end
+	if reason == 'ok' then
+		LrPrefs.prefsForPlugin()[videoSettingMigrationPreference] = true
 	end
 	propertyTable.secretAccessKey = nil
 	propertyTable.sessionToken = nil

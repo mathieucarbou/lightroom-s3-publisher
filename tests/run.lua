@@ -292,6 +292,7 @@ equal(awsAuthorization:match('Signature=(%x+)$'),
 	'AWS S3 SigV4 header-authentication vector')
 
 local sentRequest
+local mockUploadFailure
 local s3 = S3Client.new {
 	endpoint = 'https://storage.example.test/base/',
 	region = 'us-east-1',
@@ -303,6 +304,11 @@ local s3 = S3Client.new {
 	clock = function() return '20260504T120000Z' end,
 	http = { request = function(_, request)
 		sentRequest = request
+		if mockUploadFailure then
+			local failure = mockUploadFailure
+			mockUploadFailure = nil
+			return failure
+		end
 		return { status = 200, body = '' }
 	end },
 }
@@ -330,6 +336,17 @@ equal(sentRequest.headers.authorization:match('SignedHeaders=([^,]+)'),
 	'content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-title',
 	'file upload leaves transport framing length out of SigV4 headers')
 equal(sentRequest.headers['x-amz-meta-title'], 'Sunset', 'object metadata header')
+mockUploadFailure = { status = 403,
+	body = '<Error><Code>SignatureDoesNotMatch</Code><Message>signature mismatch</Message></Error>' }
+local fallbackResponse = s3:putObject('album/photo.jpg', '/tmp/rendered.jpg', 4096,
+	{ title = 'Sunset' }, 'image/jpeg')
+equal(fallbackResponse.metadataHeadersOmitted, true, 'signature mismatch retries without optional metadata')
+equal(sentRequest.headers['x-amz-meta-title'], nil, 'metadata fallback omits custom metadata headers')
+mockUploadFailure = nil
+s3:putObject('album/photo.jpg', '/tmp/rendered.jpg', 4096,
+	{ title = 'Montréal' }, 'image/jpeg')
+equal(sentRequest.headers['x-amz-meta-title'], '=?UTF-8?B?TW9udHLDqWFs?=',
+	'non-ASCII object metadata uses RFC 2047 UTF-8 encoding')
 s3:putObjectData('gallery.json', '{}', 'application/json')
 equal(sentRequest.method, 'PUT', 'data upload uses PUT')
 equal(sentRequest.body, '{}', 'small object body')
