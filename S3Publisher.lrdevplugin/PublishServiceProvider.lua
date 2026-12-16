@@ -250,7 +250,7 @@ end
 local function cleanupMoveTargets(client, targetKeys)
 	local failures = 0
 	for key in pairs(targetKeys) do
-		local ok = pcall(deleteObjectIfPresent, client, key)
+			local ok = LrTasks.pcall(deleteObjectIfPresent, client, key)
 		if not ok then failures = failures + 1 end
 	end
 	return failures
@@ -292,7 +292,7 @@ local function movePrefix(settings, info)
 		end
 		keyMoves[#keyMoves + 1] = { source = nil, target = manifestKey }
 	end
-	local ok, failure = pcall(function()
+	local ok, failure = LrTasks.pcall(function()
 		for _, move in ipairs(keyMoves) do
 			if move.source then
 				if move.target ~= move.source then cleanupTargets[move.target] = true end
@@ -316,7 +316,7 @@ local function movePrefix(settings, info)
 	end
 	local deleteFailures = 0
 	for _, object in ipairs(listing.objects) do
-		local ok = pcall(deleteObjectIfPresent, client, object.key)
+			local ok = LrTasks.pcall(deleteObjectIfPresent, client, object.key)
 		if not ok then deleteFailures = deleteFailures + 1 end
 	end
 	if deleteFailures > 0 then
@@ -364,7 +364,7 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 			end
 			local targetKey = rendition.publishedPhotoId or objectKey(settings, info,
 				rendition.photo.localIdentifier, LrPathUtils.leafName(renderedPath))
-			local ok, failure = pcall(function()
+			local ok, failure = LrTasks.pcall(function()
 				local attributes = LrFileUtils.fileAttributes(renderedPath)
 				local size = attributes and attributes.fileSize
 				if not size then error('Lightroom did not provide the rendered photo file size') end

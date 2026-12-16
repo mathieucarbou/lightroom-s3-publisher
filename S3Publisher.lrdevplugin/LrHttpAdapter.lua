@@ -24,7 +24,7 @@ function HttpAdapter:request(request)
 	end
 
 	local result, responseHeaders
-	local ok, err = pcall(function()
+	local ok, err = LrTasks.pcall(function()
 		if request.method == 'GET' then
 			result, responseHeaders = LrHttp.get(request.url, headers, 120)
 		else

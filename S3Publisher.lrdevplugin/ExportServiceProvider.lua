@@ -151,7 +151,7 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 						title = 'Test connection',
 						action = function()
 							LrTasks.startAsyncTask(function()
-								local ok, responseOrError, requestError = pcall(function()
+								local ok, responseOrError, requestError = LrTasks.pcall(function()
 									return makeClient(propertyTable):listObjectsV2 { maxKeys = 1 }
 								end)
 								if ok and responseOrError then
