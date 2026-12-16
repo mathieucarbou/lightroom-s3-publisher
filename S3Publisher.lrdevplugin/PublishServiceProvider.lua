@@ -41,7 +41,11 @@ local metadataFields = {
 }
 
 local function metadataValue(photo, source)
-	local value = photo:getRawMetadata(source)
+	-- Lightroom raises "Unknown key" for metadata fields that are unavailable
+	-- on a particular photo (for example, an unset title). Treat those fields
+	-- as absent so optional metadata never prevents publication.
+	local ok, value = pcall(function() return photo:getRawMetadata(source) end)
+	if not ok then return nil end
 	if type(value) ~= 'table' then return value end
 	local names = {}
 	for _, entry in ipairs(value) do
