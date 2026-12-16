@@ -71,6 +71,19 @@ equal(Json.encode(Json.decode('{"empty":{},"list":[]}')), '{"empty":{},"list":[]
 equal(GalleryManifest.build('Photos', { { key = 'photo.jpg', title = 'Night' } }),
 	'{"photos":[{"key":"photo.jpg","title":"Night"}],"title":"Photos","version":1}',
 	'gallery manifest serialization')
+equal(GalleryManifest.sameGallery({
+	{ id = 'Photos/New/photo-1/image.jpg', key = 'Photos/New/photo-1/image.jpg' },
+	{ id = 'Photos/New/photo-2/image.jpg', key = 'Photos/New/photo-2/image.jpg' },
+}, {
+	{ id = 'Photos/New/photo-2/image.jpg', key = 'Photos/New/photo-2/image.jpg', title = 'Updated' },
+	{ id = 'Photos/New/photo-1/image.jpg', key = 'Photos/New/photo-1/image.jpg' },
+}), true, 'renamed gallery can safely resume over the same destination photos')
+equal(GalleryManifest.sameGallery({
+	{ id = 'Photos/New/photo-1/image.jpg', key = 'Photos/New/photo-1/image.jpg' },
+}, {
+	{ id = 'Photos/New/photo-2/image.jpg', key = 'Photos/New/photo-2/image.jpg' },
+}), false, 'renamed gallery does not claim an unrelated destination manifest')
+equal(GalleryManifest.sameGallery({}, {}), false, 'empty destination manifest is ambiguous')
 local responsiveManifest = Json.decode(GalleryManifest.build('Portfolio', {
 	{
 		id = 'Gallery/photo-7/master.CR3',
@@ -112,6 +125,10 @@ equal(PublicationPaths.prefixFromHierarchy({ objectPrefix = '/site/' }, {
 	{ name = 'Trips' }, { name = '2026/Europe' },
 }, 'Smart Picks'), 'site/Trips/2026-Europe/Smart Picks',
 	'nested smart galleries map to safe S3 prefixes')
+equal(PublicationPaths.prefixFromHierarchy({ objectPrefix = 'Photos' }, {
+	{ name = 'Côte d’Azur & Alpes' },
+}, 'Été + hiver'), 'Photos/Côte d’Azur & Alpes/Été + hiver',
+	'collection names preserve accents and punctuation in S3 keys')
 equal(PublicationPaths.prefixFromHierarchy({ objectPrefix = 'site' }, {
 	{ name = 'Trips', remoteCollectionId = 'site/Trips' },
 	{ name = 'Europe', remoteCollectionId = 'site/Trips/Europe' },

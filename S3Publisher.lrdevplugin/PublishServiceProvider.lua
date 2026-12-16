@@ -3,6 +3,7 @@ local LrDialogs = import 'LrDialogs'
 local LrExportSession = import 'LrExportSession'
 local LrFileUtils = import 'LrFileUtils'
 local LrPathUtils = import 'LrPathUtils'
+local LrProgressScope = import 'LrProgressScope'
 local LrTasks = import 'LrTasks'
 local PublicationPaths = require 'PublicationPaths'
 local VariantPresets = require 'VariantPresets'
@@ -639,7 +640,7 @@ end
 
 local function updateDescendantIds(collection, plan, settings)
 	local catalog = collection.catalog
-	catalog:withPrivateWriteAccessDo(function()
+	catalog:withWriteAccessDo('Update S3 collection paths', function()
 		for _, change in ipairs(plan.collections) do
 			change.item:setRemoteId(change.id)
 			local url = change.isSet
@@ -652,7 +653,7 @@ local function updateDescendantIds(collection, plan, settings)
 			local url = publicUrl(settings, change.id)
 			if url then change.item:setRemoteUrl(url) end
 		end
-	end, { title = 'Update S3 collection paths' })
+	end)
 end
 
 local function cleanupMoveTargets(client, targetKeys)
@@ -664,7 +665,25 @@ local function cleanupMoveTargets(client, targetKeys)
 	return failures
 end
 
-local function movePrefix(settings, info)
+local function collectionManifestForObject(objectKey, manifests)
+	local match
+	for _, manifest in ipairs(manifests) do
+		local prefix = trimPrefix(manifest.prefix)
+		local manifestObjectKey = prefix == '' and 'gallery.json' or prefix .. '/gallery.json'
+		if objectKey == manifestObjectKey or objectKey:sub(1, #prefix + 1) == prefix .. '/' then
+			if not match or #prefix > #match then match = prefix end
+		end
+	end
+	return match
+end
+
+local function movePrefix(settings, info, progress)
+	local function report(caption, portion)
+		if progress then
+			progress:setCaption(caption)
+			if portion then progress:setPortionComplete(portion, 5) end
+		end
+	end
 	local oldPrefix = trimPrefix(info.remoteId)
 	if oldPrefix == '' then return end
 	local newPrefix = prefixFromHierarchy(settings, info.parents, info.name)
@@ -672,47 +691,83 @@ local function movePrefix(settings, info)
 	if replacePrefix(newPrefix, oldPrefix, newPrefix) then
 		error('A gallery cannot be moved inside its own S3 prefix')
 	end
+	report('Listing source gallery', 1)
 	local client = require('ExportServiceProviderClient').new(settings)
 	local listing, err = client:listObjectsAll(oldPrefix .. '/')
 	if not listing then error(formatError(err)) end
 	local sourceKeys, targetKeys, cleanupTargets = {}, {}, {}
 	for _, object in ipairs(listing.objects) do sourceKeys[object.key] = true end
+	report('Checking destination', 2)
 	local targetListing, targetErr = client:listObjectsAll(newPrefix .. '/')
 	if not targetListing then error(formatError(targetErr)) end
 	for _, object in ipairs(targetListing.objects) do targetKeys[object.key] = true end
+	local plan = collectMovePlan(info.publishedCollection, oldPrefix, newPrefix, settings, client)
+	local reusableTargetManifests = {}
+	for _, manifest in ipairs(plan.manifests) do
+		local manifestKey = manifest.prefix == '' and 'gallery.json' or (manifest.prefix .. '/gallery.json')
+		if targetKeys[manifestKey] then
+			local existingPhotos = readManifestPhotos(client, manifest.prefix)
+			if not require('GalleryManifest').sameGallery(existingPhotos, manifest.photos) then
+				error('Cannot move the S3 gallery because destination manifest belongs to a different gallery: '
+					.. manifestKey)
+			end
+			reusableTargetManifests[trimPrefix(manifest.prefix)] = true
+		end
+	end
 	local keyMoves = {}
 	for _, object in ipairs(listing.objects) do
 		local targetKey = replacePrefix(object.key, oldPrefix, newPrefix)
 		if not targetKey then error('S3 returned an object outside the gallery prefix') end
-		if targetKey ~= object.key and (sourceKeys[targetKey] or targetKeys[targetKey]) then
-			error('Cannot move the S3 gallery because destination object already exists: ' .. targetKey)
+		if targetKey ~= object.key and sourceKeys[targetKey] then
+			error('Cannot move the S3 gallery because destination overlaps a source object: ' .. targetKey)
+		end
+		if targetKey ~= object.key and targetKeys[targetKey] then
+			local manifestPrefix = collectionManifestForObject(targetKey, plan.manifests)
+			if not manifestPrefix or not reusableTargetManifests[manifestPrefix] then
+				error('Cannot move the S3 gallery because destination object already exists: ' .. targetKey)
+			end
 		end
 		keyMoves[#keyMoves + 1] = { source = object.key, target = targetKey }
 	end
-	local plan = collectMovePlan(info.publishedCollection, oldPrefix, newPrefix, settings, client)
+	local plannedTargetKeys = {}
+	for _, move in ipairs(keyMoves) do plannedTargetKeys[move.target] = true end
 	for _, manifest in ipairs(plan.manifests) do
 		local manifestKey = manifest.prefix == '' and 'gallery.json' or (manifest.prefix .. '/gallery.json')
 		if sourceKeys[manifestKey] then
 			error('Cannot move the S3 gallery because destination overlaps a source object: ' .. manifestKey)
 		end
-		if targetKeys[manifestKey] then
-			error('Cannot move the S3 gallery because destination object already exists: ' .. manifestKey)
+		plannedTargetKeys[manifestKey] = true
+		if not targetKeys[manifestKey] then keyMoves[#keyMoves + 1] = { source = nil, target = manifestKey } end
+	end
+	local staleTargetObjects = {}
+	for _, object in ipairs(targetListing.objects) do
+		if not plannedTargetKeys[object.key] then
+			local manifestPrefix = collectionManifestForObject(object.key, plan.manifests)
+			if manifestPrefix and reusableTargetManifests[manifestPrefix] then
+				staleTargetObjects[#staleTargetObjects + 1] = object.key
+			else
+				error('Cannot move the S3 gallery because destination contains an unrelated object: ' .. object.key)
+			end
 		end
-		keyMoves[#keyMoves + 1] = { source = nil, target = manifestKey }
 	end
 	local ok, failure = LrTasks.pcall(function()
+		report('Copying gallery files', 3)
 		for _, move in ipairs(keyMoves) do
 			if move.source then
-				if move.target ~= move.source then cleanupTargets[move.target] = true end
+				if move.target ~= move.source and not targetKeys[move.target] then
+					cleanupTargets[move.target] = true
+				end
 				local response, copyErr = client:copyObject(move.source, move.target)
 				if not response then error(formatError(copyErr)) end
 			end
 		end
+		report('Updating gallery manifests', 4)
 		for _, manifest in ipairs(plan.manifests) do
 			local manifestKey = manifest.prefix .. '/gallery.json'
 			if not sourceKeys[manifestKey] then cleanupTargets[manifestKey] = true end
 			writeManifestItems(client, settings, manifest.prefix, manifest.title, manifest.photos)
 		end
+		report('Updating Lightroom paths', 5)
 		updateDescendantIds(info.publishedCollection, plan, settings)
 	end)
 	if not ok then
@@ -722,7 +777,11 @@ local function movePrefix(settings, info)
 		end
 		error(failure)
 	end
+	report('Cleaning up previous gallery location', 5)
 	local deleteFailures = 0
+	for _, key in ipairs(staleTargetObjects) do
+		if not LrTasks.pcall(deleteObjectIfPresent, client, key) then deleteFailures = deleteFailures + 1 end
+	end
 	for _, object in ipairs(listing.objects) do
 			local ok = LrTasks.pcall(deleteObjectIfPresent, client, object.key)
 		if not ok then deleteFailures = deleteFailures + 1 end
@@ -732,7 +791,40 @@ local function movePrefix(settings, info)
 			'The new S3 gallery is active, but some objects remain under the previous prefix. Check S3 permissions and remove the old objects when safe.',
 			'warning')
 	end
-	writeCollectionIndex(client, settings, collection.catalog)
+	writeCollectionIndex(client, settings, info.publishedCollection.catalog)
+end
+
+local moveTasks = {}
+local moveSettingKeys = {
+	'provider', 'endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey', 'sessionToken',
+	'objectPrefix', 'publicBaseUrl', 'pathStyle', 'includeMetadata',
+}
+
+local function startBackgroundMove(settings, info, action)
+	local oldPrefix = trimPrefix(info.remoteId)
+	local newPrefix = prefixFromHierarchy(settings, info.parents, info.name)
+	local key = oldPrefix .. '\0' .. newPrefix
+	if moveTasks[key] then
+		LrDialogs.message('S3 gallery move already running',
+			'This gallery rename or move is already being processed in the background.')
+		return
+	end
+	local snapshot = {}
+	for _, setting in ipairs(moveSettingKeys) do snapshot[setting] = settings[setting] end
+	moveTasks[key] = true
+	local title = action == 'rename' and 'Renaming S3 gallery' or 'Moving S3 gallery'
+	local progress = LrProgressScope { title = title, caption = 'Waiting in background queue' }
+	progress:setCancelable(false)
+	LrTasks.startAsyncTask(function()
+		local ok, failure = LrTasks.pcall(function()
+			movePrefix(snapshot, info, progress)
+		end)
+		progress:done()
+		moveTasks[key] = nil
+		if not ok then
+			LrDialogs.message('S3 gallery move failed', tostring(failure))
+		end
+	end, 'S3 Publisher gallery move')
 end
 
 local function publishedCollections(service)
@@ -1159,11 +1251,11 @@ function PublishServiceProvider.deletePublishedCollection(settings, info)
 end
 
 function PublishServiceProvider.renamePublishedCollection(settings, info)
-	movePrefix(settings, info)
+	startBackgroundMove(settings, info, 'rename')
 end
 
 function PublishServiceProvider.reparentPublishedCollection(settings, info)
-	movePrefix(settings, info)
+	startBackgroundMove(settings, info, 'move')
 end
 
 function PublishServiceProvider.imposeSortOrderOnPublishedCollection(settings, info, remoteIdSequence)
