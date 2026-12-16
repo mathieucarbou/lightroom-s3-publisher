@@ -25,6 +25,7 @@ provider.canExportVideo = true
 provider.exportPresetFields = {
 	{ key = 'LR_format', default = 'ORIGINAL' },
 	{ key = 'LR_jpeg_quality', default = 0.9 },
+	{ key = 'LR_includeVideoFiles', default = true },
 	{ key = 'provider', default = 'r2' },
 	{ key = 'endpoint', default = Profiles.all.r2.endpoint },
 	{ key = 'region', default = 'auto' },
@@ -45,6 +46,7 @@ provider.exportPresetFields = {
 
 function provider.startDialog(propertyTable)
 	VariantPresets.applyDefaults(propertyTable)
+	if propertyTable.LR_includeVideoFiles == nil then propertyTable.LR_includeVideoFiles = true end
 	if propertyTable.variantJpegQuality == nil then propertyTable.variantJpegQuality = 90 end
 	local credentialStore = require 'CredentialStore'
 	propertyTable.secretAccessKey, propertyTable.sessionToken = credentialStore.retrieve(propertyTable.accessKeyId)

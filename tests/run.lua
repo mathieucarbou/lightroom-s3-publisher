@@ -326,6 +326,9 @@ equal(sentRequest.body.kind, 'file', 'file upload remains streamed')
 equal(sentRequest.body.size, 4096, 'file upload carries content length')
 equal(sentRequest.headers['content-length'], '4096', 'file upload sends Content-Length')
 equal(sentRequest.headers['x-amz-content-sha256'], 'UNSIGNED-PAYLOAD', 'streamed upload payload mode')
+equal(sentRequest.headers.authorization:match('SignedHeaders=([^,]+)'),
+	'content-type;host;x-amz-content-sha256;x-amz-date;x-amz-meta-title',
+	'file upload leaves transport framing length out of SigV4 headers')
 equal(sentRequest.headers['x-amz-meta-title'], 'Sunset', 'object metadata header')
 s3:putObjectData('gallery.json', '{}', 'application/json')
 equal(sentRequest.method, 'PUT', 'data upload uses PUT')

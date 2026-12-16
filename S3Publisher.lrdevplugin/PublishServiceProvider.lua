@@ -420,6 +420,10 @@ end
 
 local function writeManifest(client, settings, prefix, title, photos, remoteIdSequence, omitIds, updates, updateOrder)
 	local items = manifestPhotos(client, prefix, photos, settings, remoteIdSequence, omitIds, updates, updateOrder)
+	if #items == 0 then
+		deleteObjectIfPresent(client, manifestKey(prefix))
+		return nil
+	end
 	local data = require('GalleryManifest').build(title or 'Published Photos', items)
 	local response, err = client:putObjectData(manifestKey(prefix), data, 'application/json; charset=utf-8')
 	if not response then error(formatError(err)) end
@@ -427,6 +431,7 @@ local function writeManifest(client, settings, prefix, title, photos, remoteIdSe
 end
 
 local function writeManifestItems(client, settings, prefix, title, items)
+	if #items == 0 then return nil end
 	local data = require('GalleryManifest').build(title or 'Published Photos', items)
 	local key = manifestKey(prefix)
 	local response, err = client:putObjectData(key, data, 'application/json; charset=utf-8')
@@ -1049,7 +1054,6 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 			for _, collection in ipairs(publishedCollections(entry.service)) do
 				local info = collection:getCollectionInfoSummary()
 				local prefix = collectionPrefix(settings, info)
-				keep[manifestKey(prefix)] = true
 				local oldPhotos = readManifestPhotosForRebuild(client, prefix)
 				local oldById = {}
 				for _, item in ipairs(oldPhotos) do oldById[tostring(item.id or '')] = item end
@@ -1080,6 +1084,7 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 					end
 					reportProgress(collection:getName() .. ' — ' .. fileName)
 				end
+				if #manifestItems > 0 then keep[manifestKey(prefix)] = true end
 				writeManifestItems(client, settings, prefix, collection:getName(), manifestItems)
 				reportProgress('Writing gallery.json — ' .. collection:getName())
 			end
@@ -1156,24 +1161,41 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 		manifestUpdates[key] = manifestPhoto(photo, key, settings, variants)
 	end
 
+	-- exportContext:renditions() starts Lightroom's rendering loop. Mark videos
+	-- skipped through the session iterator first, then copy their source files
+	-- ourselves in the processing loop below.
+	for _, rendition in session:renditions() do
+		if isVideo(rendition.photo) then rendition:skipRender() end
+	end
+
 	for index, rendition in exportContext:renditions { stopIfCanceled = true } do
 		if progress:isCanceled() then break end
-		if rendition.wasSkipped then
+		if rendition.wasSkipped and not isVideo(rendition.photo) then
 			if rendition.publishedPhotoId then
 				rendition:recordPublishedPhotoId(rendition.publishedPhotoId)
 			end
 			for _ = 1, 1 + #selectedVariants do stepProgress() end
 		else
-			local success, renderedPath = rendition:waitForRender()
+			local video = isVideo(rendition.photo)
+			local success, renderedPath
+			if video then
+				-- Lightroom's video export is a straight copy of the imported source.
+				-- Avoid asking the photo renderer to render a video; that returns
+				-- "This file is a video" on some Lightroom versions.
+				renderedPath = metadataValue(rendition.photo, 'path')
+				success = type(renderedPath) == 'string' and renderedPath ~= ''
+				if not success then renderedPath = 'Lightroom did not provide the source path for this video' end
+			else
+				success, renderedPath = rendition:waitForRender()
+			end
 			if progress:isCanceled() then
-				if success and renderedPath then LrFileUtils.delete(renderedPath) end
+				if success and renderedPath and not video then LrFileUtils.delete(renderedPath) end
 				break
 			end
 			if not success then
-				error('Lightroom could not render a photo or video for S3 publication: ' .. tostring(renderedPath))
+				error('Could not obtain the file for S3 publication: ' .. tostring(renderedPath))
 			end
 			local oldKey = tostring(rendition.publishedPhotoId or '')
-			local video = isVideo(rendition.photo)
 			local targetKey = objectKey(settings, info,
 				rendition.photo.localIdentifier, LrPathUtils.leafName(renderedPath))
 			local variants
@@ -1201,7 +1223,7 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 					end
 				end
 			end)
-			LrFileUtils.delete(renderedPath)
+			if not video then LrFileUtils.delete(renderedPath) end
 			if not ok then error(failure) end
 			rendition:recordPublishedPhotoId(targetKey)
 			local url = publicUrl(settings, targetKey)
@@ -1309,8 +1331,8 @@ end
 PublishServiceProvider.supportsCustomSortOrder = true
 PublishServiceProvider.titleForPublishedCollection = 'Gallery'
 PublishServiceProvider.titleForPublishedCollection_standalone = 'Gallery'
-PublishServiceProvider.titleForPublishedCollectionSet = 'Gallery Folder'
-PublishServiceProvider.titleForPublishedCollectionSet_standalone = 'Gallery Folder'
+PublishServiceProvider.titleForPublishedCollectionSet = 'Folder'
+PublishServiceProvider.titleForPublishedCollectionSet_standalone = 'Folder'
 PublishServiceProvider.titleForPublishedSmartCollection = 'Smart Gallery'
 PublishServiceProvider.titleForPublishedSmartCollection_standalone = 'Smart Gallery'
 

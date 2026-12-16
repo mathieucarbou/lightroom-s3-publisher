@@ -59,8 +59,17 @@ function S3Client:request(method, objectKey, parameters, body, requestHeaders, p
 		['x-amz-date'] = timestamp,
 		['x-amz-content-sha256'] = payloadHash or self.options.crypto.sha256Hex(body or ''),
 	}
+	local unsignedHeaders = {}
 	for name, value in pairs(requestHeaders or {}) do
-		headers[string.lower(name)] = tostring(value)
+		local lowerName = string.lower(name)
+		if lowerName == 'content-length' then
+			-- Keep Content-Length on the wire (R2 requires it for PUT), but do not
+			-- sign it: HTTP transports may normalize this framing header for a
+			-- streamed body, which would otherwise invalidate the SigV4 request.
+			unsignedHeaders[lowerName] = tostring(value)
+		else
+			headers[lowerName] = tostring(value)
+		end
 	end
 	if self.options.sessionToken and self.options.sessionToken ~= '' then
 		headers['x-amz-security-token'] = self.options.sessionToken
@@ -87,6 +96,7 @@ function S3Client:request(method, objectKey, parameters, body, requestHeaders, p
 			outgoingHeaders[name] = value
 		end
 	end
+	for name, value in pairs(unsignedHeaders) do outgoingHeaders[name] = value end
 	outgoingHeaders.authorization = authorization
 	local maxRetries = self.options.maxRetries or 2
 	local response, err
