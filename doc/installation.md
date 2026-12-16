@@ -16,6 +16,10 @@ The signed ZXP is also published there for Adobe submission. Once the plug-in is
 
 The checked-in development bundle contains readable Lua modules at its root. `make check` detects stale copies after source edits. `make package VERSION=1.0.0` also creates an isolated `.lrdevplugin` bundle for development; end users should install the ZXP or the ZIP containing the `.lrplugin` bundle.
 
+After installation, select **Lightroom S3 Publisher** in Plug-in Manager and confirm that it is enabled. Developers can use **Reload Plug-in** after changing the local development bundle. The screenshot below has its local path redacted.
+
+![Lightroom S3 Publisher enabled in Plug-in Manager](assets/images/plugin-manager.png)
+
 ## Requirements
 
 - Adobe Lightroom Classic with Publish Services support.
@@ -26,4 +30,4 @@ The Adobe SDK is not required by plug-in users. The local SDK copy in this devel
 
 ## Validation status
 
-The plugin implementation and automated core checks are in place, but the full Lightroom GUI workflow and live provider connections have not been verified in this environment. Validate it with a test catalog and a disposable bucket before publishing an archive you rely on.
+The plug-in was loaded in Lightroom Classic, and metadata manifests were rebuilt and read back from Cloudflare R2. Sync all, Update all variants, other provider connections, and the complete export-settings workflow still need live validation before relying on them for an archive.

@@ -1,6 +1,10 @@
 # Configure a Publish Service
 
+In Lightroom Classic's **Library** module, use the **Publish Services** panel's **+** button to add a publish service and select **S3 Compatible Storage**. Select a provider preset, enter the bucket and access credentials, then use **Test connection** before saving. A preset fills provider defaults; review its endpoint, region, and addressing mode for your account.
+
 The service exposes a provider profile plus editable S3 connection settings.
+
+![S3 Publish Service connection, responsive variants, and maintenance actions. The account-specific endpoint and Access Key ID are redacted.](assets/images/publish-service-settings.png)
 
 ## Connection settings
 
@@ -28,7 +32,7 @@ The S3 maintenance section applies to saved publish services that use the same e
 - **Sync all** recreates the manifests and uploads a published primary rendition only when its S3 object is missing. It does not compare or overwrite existing file contents. It lists objects below the configured prefix and asks before deleting objects that do not map to current Lightroom collections or published photos. With an empty prefix, the scope is the whole bucket. If multiple publish services share the same bucket and prefix, Sync all stops and asks for distinct prefixes to avoid deleting another service's files.
 - **Update all variants** regenerates the currently selected responsive JPEG variants for published photos and removes variant files whose sizes are no longer selected. It updates the corresponding gallery manifests. Videos are skipped.
 
-Maintenance actions run as Lightroom background tasks through a serial queue, so the configuration window can be closed while they continue. Each accepted action appears in Lightroom's progress list at the top left of the catalog window, including jobs waiting in the queue; the caption shows the collection and photo currently being processed. Closing the configuration window does not cancel them. An identical action for the same endpoint, bucket, credentials, and prefix is only queued once while running or waiting; other actions are processed sequentially.
+Maintenance actions run as Lightroom background tasks through a serial queue, so the configuration window can be closed while they continue. Each accepted action appears in Lightroom's progress list at the top left of the catalog window, including jobs waiting in the queue; the caption shows the collection and photo currently being processed. Closing the configuration window does not cancel them. An identical action for the same endpoint, bucket, access key ID, and prefix is only queued once while running or waiting; other actions are processed sequentially.
 
 The collection index uses a nested `collections` array to represent collection sets and regular or smart collections. Each gallery node includes its S3 prefix and manifest key.
 
@@ -37,6 +41,10 @@ R2, Backblaze B2, Wasabi, Scaleway, DigitalOcean Spaces, AWS, MinIO, Garage, and
 ## Lightroom export settings
 
 The main rendition uses Lightroom's export settings. New publish services default to **Original**; the format, color space, quality, resizing, metadata, sharpening, and watermark controls remain available. Choose **Original** when the primary object should be the camera-original file. Lightroom enables or disables dependent controls according to the selected format and parent checkbox; for example, resize dimensions become editable after **Resize to Fit** is checked. Existing services keep their saved settings, so choose the desired format in their File Settings when needed.
+
+These are Lightroom's standard export controls. The plug-in keeps them available alongside its S3-specific variant settings.
+
+![Standard Lightroom file naming, video, file format, image sizing, sharpening, metadata, and watermark settings](assets/images/export-settings.png)
 
 Video export is enabled. Lightroom's **Include Video Files** option and video format/quality settings determine the video rendition sent to S3. Videos are published as a primary object and are not given the photo-specific JPEG variants.
 

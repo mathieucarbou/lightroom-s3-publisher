@@ -6,6 +6,7 @@
 - Never log credentials, authorization headers, signing keys, or full signed URLs.
 - Use HTTPS for all provider endpoints.
 - Use a bucket-scoped key with only the permissions needed by the plug-in.
+- Redact access key IDs and account-specific endpoints from screenshots before publishing them.
 
 ## Diagnostics
 

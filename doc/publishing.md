@@ -26,4 +26,4 @@ Each photo entry has an `original` object and a `variants` array. It also includ
 
 The service offers independent 640 px, HD, Full HD, 2K, 4K, and 8K long-edge variants. It does not upscale smaller photos. On republication, it uploads the selected sizes, removes sizes that were deselected, and updates that photo's entry in `gallery.json`. Collection renames and reparenting copy the main files and variants, rewrite manifest keys and URLs, and update stored Lightroom identifiers. A move stops if it would overwrite an existing destination object; if S3 refuses cleanup after a successful move, Lightroom displays a warning and the old objects may remain.
 
-The primary upload flow has been exercised in Lightroom Classic against Cloudflare R2. The maintenance actions and other provider-specific behaviors still need live validation with disposable buckets before relying on them for an archive.
+The primary upload flow and the metadata-manifest rebuild have been exercised in Lightroom Classic against Cloudflare R2. Sync all, Update all variants, and provider-specific behavior still need live validation with disposable buckets before relying on them for an archive.
