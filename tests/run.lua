@@ -159,6 +159,16 @@ equal(variantSettings.variantHD, true, 'HD rendition is enabled by default')
 equal(variantSettings.variantFHD, true, 'Full HD rendition is enabled by default')
 equal(variantSettings.variant8K, false, 'large 8K rendition is opt-in by default')
 equal(#VariantPresets.selected(variantSettings), 3, 'multiple responsive variants can be selected')
+equal(VariantPresets.originalSelected({}), true, 'older settings default to Original enabled')
+equal(VariantPresets.originalSelected({ variantOriginal = false }), false,
+	'Original can be deselected independently of JPEG variants')
+local variantPriority = VariantPresets.selected {
+	variantSmall = true, variantHD = true, variantFHD = true,
+	variant2K = true, variant4K = true, variant8K = true,
+}
+equal(variantPriority[1].id, '8k', 'largest selected JPEG is the first fallback')
+equal(variantPriority[2].id, '4k', 'JPEG fallback order descends from 8K to 4K')
+equal(variantPriority[#variantPriority].id, 'small', 'web JPEG is the last fallback')
 equal(VariantPresets.quality({ variantJpegQuality = 105 }), 100, 'variant JPEG quality is capped at 100')
 equal(VariantPresets.quality({ variantJpegQuality = 0 }), 1, 'variant JPEG quality has a nonzero minimum')
 local variantWidth, variantHeight = VariantPresets.dimensions({ width = 4000, height = 3000 }, 1920)

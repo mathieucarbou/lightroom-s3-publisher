@@ -20,9 +20,7 @@ local variantKey = PublicationPaths.variantKey
 local variantsPrefix = PublicationPaths.variantsPrefix
 
 local function originalVariantSelected(settings)
-	-- Nil means an older saved publish service; preserve its always-uploaded
-	-- primary rendition until the user explicitly disables Original.
-	return settings.variantOriginal ~= false
+	return VariantPresets.originalSelected(settings)
 end
 
 local function publicUrl(settings, key)
@@ -133,6 +131,18 @@ end
 local function isVideo(photo)
 	local value = photo:getRawMetadata('isVideo')
 	return value == true or photo:getRawMetadata('fileFormat') == 'VIDEO'
+end
+
+local function primaryRenditionSelected(settings, photo)
+	-- The Images panel controls photos. Lightroom's separate Video panel governs
+	-- whether videos are exported; their source file is always the primary object.
+	return isVideo(photo) or originalVariantSelected(settings)
+end
+
+local function preferredPhotoObjectKey(settings, photoKey, photo)
+	if primaryRenditionSelected(settings, photo) then return photoKey end
+	local selected = VariantPresets.selected(settings)
+	return selected[1] and variantKey(photoKey, selected[1].id) or photoKey
 end
 
 local function formatError(err)
@@ -268,7 +278,7 @@ end
 local function variantDescriptors(photo, key, settings)
 	local descriptors = {}
 	local dimensions = photoDimensions(photo)
-	if originalVariantSelected(settings) then
+	if primaryRenditionSelected(settings, photo) then
 		local fileName = tostring(key):match('[^/]+$') or tostring(key)
 		local descriptor = {
 			id = 'original',
@@ -294,6 +304,7 @@ local function variantDescriptors(photo, key, settings)
 			label = preset.title,
 			maxEdge = preset.maxEdge,
 			key = objectKey,
+			fileName = objectKey:match('[^/]+$') or objectKey,
 			url = publicUrl(settings, objectKey),
 			format = 'JPEG',
 			contentType = 'image/jpeg',
@@ -329,12 +340,32 @@ end
 
 local function setVariantAliases(item, variants)
 	item.variants = variants or {}
-	item.thumbnailKey, item.thumbnailUrl = nil, nil
+	item.thumbnailKey, item.thumbnailUrl, item.original = nil, nil, nil
 	for _, variant in ipairs(item.variants) do
+		if variant.id == 'original' then
+			item.original = {
+				key = variant.key,
+				url = variant.url,
+				fileName = variant.fileName,
+				format = variant.format,
+				contentType = variant.contentType,
+				width = variant.width,
+				height = variant.height,
+			}
+		end
 		if variant.id == 'small' then
 			item.thumbnailKey, item.thumbnailUrl = variant.key, variant.url
-			break
 		end
+	end
+	local preferred = item.variants[1]
+	if preferred then
+		item.key = preferred.key
+		item.url = preferred.url
+		item.fileName = preferred.fileName
+		item.format = preferred.format
+		item.contentType = preferred.contentType
+	else
+		item.key, item.url, item.fileName, item.format, item.contentType = nil, nil, nil, nil, nil
 	end
 	return item
 end
@@ -347,13 +378,18 @@ local function manifestPhoto(photo, key, settings, variants)
 	local dimensions = photoDimensions(photo)
 	local video = isVideo(photo)
 	local available = {}
-	if originalVariantSelected(settings) then
+	if primaryRenditionSelected(settings, photo) then
 		local original = variantDescriptors(photo, key, settings)[1]
 		available[#available + 1] = original
 	end
 	for _, variant in ipairs(variants or {}) do
 		if variant.id ~= 'original' then available[#available + 1] = variant end
 	end
+	table.sort(available, function(left, right)
+		local leftPriority = left.id == 'original' and math.huge or tonumber(left.maxEdge) or 0
+		local rightPriority = right.id == 'original' and math.huge or tonumber(right.maxEdge) or 0
+		return leftPriority > rightPriority
+	end)
 	local primary = available[1]
 	if not primary then error('Select Original or at least one JPEG variant before publishing') end
 	local item = {
@@ -367,7 +403,7 @@ local function manifestPhoto(photo, key, settings, variants)
 		mediaType = video and 'video' or 'image',
 		variants = available,
 	}
-	if originalVariantSelected(settings) then
+	if primaryRenditionSelected(settings, photo) then
 		item.original = {
 			key = tostring(key),
 			url = publicUrl(settings, key),
@@ -906,6 +942,18 @@ local function currentPublishedPhotos(collection)
 	return result
 end
 
+local function validateVariantSelection(service, settings)
+	if not originalVariantSelected(settings) and #VariantPresets.selected(settings) == 0 then
+		for _, collection in ipairs(publishedCollections(service)) do
+			for _, publishedPhoto in ipairs(currentPublishedPhotos(collection)) do
+				if not isVideo(publishedPhoto:getPhoto()) then
+					error('Select Original or at least one JPEG variant for published photos')
+				end
+			end
+		end
+	end
+end
+
 local function metadataWasChanged(old, new)
 	for _, key in ipairs({ 'title', 'description', 'keywords', 'dateTaken', 'creator', 'copyright',
 		'dateCreated', 'cameraModel', 'lens', 'focalLength', 'aperture', 'shutterSpeed', 'isoSpeedRating' }) do
@@ -947,6 +995,10 @@ local function updateServiceManifests(client, settings, service, reportProgress)
 			if remoteId ~= '' then
 				local item = refreshedManifestPhoto(photo, remoteId, settings, existing[remoteId])
 				setVariantAliases(item, availableVariantDescriptors(client, photo, remoteId, settings))
+				if existing[remoteId]
+					and require('Json').encode(existing[remoteId].variants or {}) ~= require('Json').encode(item.variants or {}) then
+					item.updatedAt = nowIso8601()
+				end
 				summary.photos = summary.photos + 1
 				if item.title then summary.titles = summary.titles + 1 end
 				if item.description then summary.descriptions = summary.descriptions + 1 end
@@ -974,7 +1026,7 @@ local function uploadMissingPrimaryFile(client, settings, photo, path, key)
 	return key
 end
 
-local function renderMissingPrimary(client, settings, photo, key, collectionInfo)
+local function renderMissingPrimary(client, settings, photo, key, collectionInfo, uploadPrimary)
 	if isVideo(photo) then
 		local sourcePath = metadataValue(photo, 'path')
 		if type(sourcePath) ~= 'string' or sourcePath == '' then
@@ -982,7 +1034,8 @@ local function renderMissingPrimary(client, settings, photo, key, collectionInfo
 		end
 		key = key or objectKey(settings, collectionInfo, photo.localIdentifier,
 			LrPathUtils.leafName(sourcePath))
-		return uploadMissingPrimaryFile(client, settings, photo, sourcePath, key)
+		if uploadPrimary ~= false then uploadMissingPrimaryFile(client, settings, photo, sourcePath, key) end
+		return key
 	end
 	local exportSettings = {}
 	for name, value in pairs(settings) do
@@ -1001,8 +1054,11 @@ local function renderMissingPrimary(client, settings, photo, key, collectionInfo
 		if not success then error('Lightroom could not render a missing S3 photo: ' .. tostring(path)) end
 		key = key or objectKey(settings, collectionInfo, photo.localIdentifier,
 			LrPathUtils.leafName(path))
-		local ok, failure = LrTasks.pcall(uploadMissingPrimaryFile,
-			client, settings, photo, path, key)
+		local ok, failure = true, nil
+		if uploadPrimary ~= false then
+			ok, failure = LrTasks.pcall(uploadMissingPrimaryFile,
+				client, settings, photo, path, key)
+		end
 		LrFileUtils.delete(path)
 		if not ok then error(failure) end
 	end
@@ -1011,8 +1067,17 @@ local function renderMissingPrimary(client, settings, photo, key, collectionInfo
 end
 
 local function restoreMissingPhoto(client, settings, photo, key, collectionInfo)
-	key = renderMissingPrimary(client, settings, photo, key, collectionInfo)
+	if primaryRenditionSelected(settings, photo) then
+		key = renderMissingPrimary(client, settings, photo, key, collectionInfo, true)
+	elseif not key or key == '' then
+		key = renderMissingPrimary(client, settings, photo, nil, collectionInfo, false)
+	else
+		deleteObjectIfPresent(client, key)
+	end
 	local metadata = settings.includeMetadata ~= false and photoMetadata(photo) or {}
+	if not isVideo(photo) and not originalVariantSelected(settings) and #VariantPresets.selected(settings) == 0 then
+		error('Select Original or at least one JPEG variant for published photos')
+	end
 	renderAndUploadVariants(photo, settings, key, client, metadata, function() end)
 	removeUnselectedVariants(client, key, isVideo(photo) and {} or VariantPresets.selected(settings))
 	return key
@@ -1064,10 +1129,11 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 		local settings = {}
 		for key, value in pairs(entry.settings) do settings[key] = value end
 		for _, key in ipairs({ 'provider', 'endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey',
-			'sessionToken', 'objectPrefix', 'publicBaseUrl', 'pathStyle', 'includeMetadata', 'variantSmall',
+			'sessionToken', 'objectPrefix', 'publicBaseUrl', 'pathStyle', 'includeMetadata', 'variantOriginal', 'variantSmall',
 			'variantHD', 'variantFHD', 'variant2K', 'variant4K', 'variant8K', 'variantJpegQuality' }) do
 			if currentSettings[key] ~= nil then settings[key] = currentSettings[key] end
 		end
+		validateVariantSelection(entry.service, settings)
 		local client = require('ExportServiceProviderClient').new(settings)
 		if action == 'metadata' then
 			local result = updateServiceManifests(client, settings, entry.service, reportProgress)
@@ -1083,20 +1149,33 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 					local fileName = tostring(photo:getFormattedMetadata('fileName') or 'photo')
 					reportProgress(collection:getName() .. ' — ' .. fileName, false)
 					local key = tostring(publishedPhoto:getRemoteId() or '')
-					if key ~= '' and not isVideo(photo) then
-						local listing, listErr = client:listObjectsAll(variantsPrefix(key))
-						if not listing then error(formatError(listErr)) end
-						local present = {}
-						for _, object in ipairs(listing.objects) do present[object.key] = true end
+					if key ~= '' then
+						if primaryRenditionSelected(settings, photo) then
+							local head, headErr = client:headObject(key)
+							if not head then
+								if type(headErr) == 'table' and headErr.status == 404 then
+									restoreMissingPhoto(client, settings, photo, key, info)
+								else error(formatError(headErr)) end
+							end
+						else
+							deleteObjectIfPresent(client, key)
+						end
 						local missing = {}
-						for _, preset in ipairs(VariantPresets.selected(settings)) do
-							if not present[variantKey(key, preset.id)] then missing[#missing + 1] = preset end
+						if not isVideo(photo) then
+							local listing, listErr = client:listObjectsAll(variantsPrefix(key))
+							if not listing then error(formatError(listErr)) end
+							local present = {}
+							for _, object in ipairs(listing.objects) do present[object.key] = true end
+							for _, preset in ipairs(VariantPresets.selected(settings)) do
+								if not present[variantKey(key, preset.id)] then missing[#missing + 1] = preset end
+							end
+							if #missing > 0 then
+								renderAndUploadVariants(photo, settings, key, client,
+									photoMetadata(photo), function() end, missing)
+							end
 						end
-						if #missing > 0 then
-							renderAndUploadVariants(photo, settings, key, client,
-								photoMetadata(photo), function() end, missing)
-						end
-						removeUnselectedVariants(client, key, VariantPresets.selected(settings))
+						removeUnselectedVariants(client, key,
+							isVideo(photo) and {} or VariantPresets.selected(settings))
 						local variants = availableVariantDescriptors(client, photo, key, settings)
 						local item = refreshedManifestPhoto(photo, key, settings, existing[key])
 						setVariantAliases(item, variants)
@@ -1135,23 +1214,31 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 					if key == '' then
 						key = restoreMissingPhoto(client, settings, photo, nil, info)
 						restored = true
-						remoteIdRepairs[#remoteIdRepairs + 1] = { publishedPhoto = publishedPhoto, key = key }
+					remoteIdRepairs[#remoteIdRepairs + 1] = {
+						publishedPhoto = publishedPhoto, photo = photo, key = key,
+					}
 					end
 					if key ~= '' then
-						keep[key] = true
+						if primaryRenditionSelected(settings, photo) then
+							keep[key] = true
+						else
+							deleteObjectIfPresent(client, key)
+						end
 						photoPrefixes[#photoPrefixes + 1] = variantsPrefix(key)
 						if isVideo(photo) then
 							deleteObjectIfPresent(client, thumbnailKey(key))
 						else
 							keep[thumbnailKey(key)] = true
 						end
-						local head, headErr = client:headObject(key)
-						if not head and not restored then
-							if type(headErr) == 'table' and headErr.status == 404 then
-								restoreMissingPhoto(client, settings, photo, key, info)
-							else error(formatError(headErr)) end
-						elseif not head then
-							error(formatError(headErr))
+						if primaryRenditionSelected(settings, photo) then
+							local head, headErr = client:headObject(key)
+							if not head and not restored then
+								if type(headErr) == 'table' and headErr.status == 404 then
+									restoreMissingPhoto(client, settings, photo, key, info)
+								else error(formatError(headErr)) end
+							elseif not head then
+								error(formatError(headErr))
+							end
 						end
 						if not isVideo(photo) then
 							local listing, listErr = client:listObjectsAll(variantsPrefix(key))
@@ -1176,6 +1263,9 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 						local old = oldById[key]
 						local item = refreshedManifestPhoto(photo, key, settings, old)
 						setVariantAliases(item, availableVariantDescriptors(client, photo, key, settings))
+						if old and require('Json').encode(old.variants or {}) ~= require('Json').encode(item.variants or {}) then
+							item.updatedAt = nowIso8601()
+						end
 						manifestItems[#manifestItems + 1] = item
 					end
 					reportProgress(collection:getName() .. ' — ' .. fileName)
@@ -1184,7 +1274,7 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 					catalog:withWriteAccessDo('Record recovered S3 photo IDs', function()
 						for _, repair in ipairs(remoteIdRepairs) do
 							repair.publishedPhoto:setRemoteId(repair.key)
-							local url = publicUrl(settings, repair.key)
+						local url = publicUrl(settings, preferredPhotoObjectKey(settings, repair.key, repair.photo))
 							if url then repair.publishedPhoto:setRemoteUrl(url) end
 						end
 					end)
@@ -1234,7 +1324,7 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 		'Gallery metadata and the collection index were rebuilt. Scanned %d photos in %d collections; found titles for %d, descriptions for %d, keywords for %d, and capture dates for %d.',
 		metadataSummary.photos, metadataSummary.collections, metadataSummary.titles, metadataSummary.descriptions,
 		metadataSummary.keywords, metadataSummary.dates)
-		or action == 'variants' and 'Selected responsive variants were refreshed.'
+		or action == 'variants' and 'Selected variants were reconciled.'
 		or 'S3 objects and gallery manifests now match Lightroom.')
 end
 
@@ -1244,7 +1334,20 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 	local session = exportContext.exportSession
 	local count = session:countRenditions()
 	local selectedVariants = VariantPresets.selected(settings)
-	local progressTotal = count * (1 + #selectedVariants)
+	local includeOriginal = originalVariantSelected(settings)
+	local videoCount, imageCount = 0, 0
+	for _, rendition in session:renditions() do
+		if isVideo(rendition.photo) then
+			videoCount = videoCount + 1
+			rendition:skipRender()
+		else
+			imageCount = imageCount + 1
+		end
+	end
+	if imageCount > 0 and not includeOriginal and #selectedVariants == 0 then
+		error('Select Original or at least one JPEG variant for images')
+	end
+	local progressTotal = videoCount + imageCount * ((includeOriginal and 1 or 0) + #selectedVariants)
 	local progressDone = 0
 	local progress = exportContext:configureProgress {
 		title = count == 1 and 'Publishing rendition to S3'
@@ -1267,20 +1370,24 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 		manifestUpdates[key] = manifestPhoto(photo, key, settings, variants)
 	end
 
-	-- exportContext:renditions() starts Lightroom's rendering loop. Mark videos
-	-- skipped through the session iterator first, then copy their source files
-	-- ourselves in the processing loop below.
-	for _, rendition in session:renditions() do
-		if isVideo(rendition.photo) then rendition:skipRender() end
-	end
-
+	-- Lightroom skips rendering videos; the processing loop below copies their source.
 	for index, rendition in exportContext:renditions { stopIfCanceled = true } do
 		if progress:isCanceled() then break end
 		if rendition.wasSkipped and not isVideo(rendition.photo) then
 			if rendition.publishedPhotoId then
 				rendition:recordPublishedPhotoId(rendition.publishedPhotoId)
+			else
+				-- A new photo should never silently disappear from the publish run.
+				-- Recover it through the same export path used by Sync all if Lightroom
+				-- skipped the first rendition.
+				local key = restoreMissingPhoto(client, settings, rendition.photo, nil, info)
+				rendition:recordPublishedPhotoId(key)
+				local url = publicUrl(settings, preferredPhotoObjectKey(settings, key, rendition.photo))
+				if url then rendition:recordPublishedPhotoUrl(url) end
+				local available = availableVariantDescriptors(client, rendition.photo, key, settings)
+				rememberForManifest(rendition.photo, key, available)
 			end
-			for _ = 1, 1 + #selectedVariants do stepProgress() end
+			for _ = 1, (includeOriginal and 1 or 0) + #selectedVariants do stepProgress() end
 		else
 			local video = isVideo(rendition.photo)
 			local success, renderedPath
@@ -1311,16 +1418,17 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 				if not size then error('Lightroom did not provide the rendered photo file size') end
 				local metadata = includeMetadata and photoMetadata(rendition.photo) or {}
 				local contentType = MimeTypes.forFileName(renderedPath)
-				local response, err = client:putObject(targetKey, renderedPath, size, metadata, contentType)
-				if not response then error(formatError(err)) end
-				if response.metadataHeadersOmitted then metadataFallbackCount = metadataFallbackCount + 1 end
-				stepProgress()
+				if primaryRenditionSelected(settings, rendition.photo) then
+					local response, err = client:putObject(targetKey, renderedPath, size, metadata, contentType)
+					if not response then error(formatError(err)) end
+					if response.metadataHeadersOmitted then metadataFallbackCount = metadataFallbackCount + 1 end
+					stepProgress()
+				else
+					deleteObjectIfPresent(client, targetKey)
+				end
 				variants = renderAndUploadVariants(rendition.photo, settings, targetKey,
 					client, metadata, stepProgress)
 				removeUnselectedVariants(client, targetKey, video and {} or selectedVariants)
-				if video then
-					for _ = 1, #selectedVariants do stepProgress() end
-				end
 				if oldKey ~= '' and oldKey ~= targetKey then
 					manifestOmitIds[oldKey] = true
 					if variantsPrefix(oldKey) == variantsPrefix(targetKey) then
@@ -1333,7 +1441,7 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 			if not video then LrFileUtils.delete(renderedPath) end
 			if not ok then error(failure) end
 			rendition:recordPublishedPhotoId(targetKey)
-			local url = publicUrl(settings, targetKey)
+			local url = publicUrl(settings, preferredPhotoObjectKey(settings, targetKey, rendition.photo))
 			if url then rendition:recordPublishedPhotoUrl(url) end
 			rememberForManifest(rendition.photo, targetKey, variants)
 		end

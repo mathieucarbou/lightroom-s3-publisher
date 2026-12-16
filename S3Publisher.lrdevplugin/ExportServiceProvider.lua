@@ -204,50 +204,50 @@ end
 function provider.sectionsForTopOfDialog(f, propertyTable)
 	return {
 		{
-			title = 'S3 storage connection',
+			title = LOC "$$$/S3Publisher/Connection/Section=S3 storage connection",
 			f:column {
 				spacing = f:control_spacing(),
 				f:row {
 					spacing = f:label_spacing(),
-					f:static_text { title = 'Provider', alignment = 'right', width = 145 },
+					f:static_text { title = LOC "$$$/S3Publisher/Connection/Provider=Provider", alignment = 'right', width = 145 },
 					f:popup_menu {
 						value = bind('provider'),
 						items = Profiles.names(),
 						width = 260,
 					},
 				},
-					settingField(f, 'S3 API endpoint', 'endpoint', 480),
-				settingField(f, 'Region', 'region'),
-				settingField(f, 'Bucket', 'bucket'),
-				settingField(f, 'Access Key ID', 'accessKeyId'),
+				settingField(f, LOC "$$$/S3Publisher/Connection/Endpoint=S3 API endpoint", 'endpoint', 480),
+				settingField(f, LOC "$$$/S3Publisher/Connection/Region=Region", 'region'),
+				settingField(f, LOC "$$$/S3Publisher/Connection/Bucket=Bucket", 'bucket'),
+				settingField(f, LOC "$$$/S3Publisher/Connection/AccessKey=Access Key ID", 'accessKeyId'),
 				f:row {
 					spacing = f:label_spacing(),
-					f:static_text { title = 'Secret Access Key', alignment = 'right', width = 145 },
+					f:static_text { title = LOC "$$$/S3Publisher/Connection/SecretKey=Secret Access Key", alignment = 'right', width = 145 },
 					f:password_field { value = bind('secretAccessKey'), width = 260 },
 				},
 				f:row {
 					spacing = f:label_spacing(),
-					f:static_text { title = 'Session Token (optional)', alignment = 'right', width = 145 },
+					f:static_text { title = LOC "$$$/S3Publisher/Connection/SessionToken=Session Token (optional)", alignment = 'right', width = 145 },
 					f:password_field { value = bind('sessionToken'), width = 260 },
 				},
-				settingField(f, 'Object prefix', 'objectPrefix'),
-					settingField(f, 'Public base URL (optional)', 'publicBaseUrl', 480),
+				settingField(f, LOC "$$$/S3Publisher/Connection/Prefix=Object prefix", 'objectPrefix'),
+					settingField(f, LOC "$$$/S3Publisher/Connection/PublicURL=Public base URL (optional)", 'publicBaseUrl', 480),
 				f:row {
 					f:spacer { width = 145 },
-					f:checkbox { title = 'Use path-style addressing', value = bind('pathStyle') },
+					f:checkbox { title = LOC "$$$/S3Publisher/Connection/PathStyle=Use path-style addressing", value = bind('pathStyle') },
 				},
 				f:row {
 					f:spacer { width = 145 },
-					f:checkbox { title = 'Include photo metadata as object metadata', value = bind('includeMetadata') },
+					f:checkbox { title = LOC "$$$/S3Publisher/Connection/ObjectMetadata=Include photo metadata as object metadata", value = bind('includeMetadata') },
 				},
 				f:row {
 					f:spacer { width = 145 },
-					f:checkbox { title = 'Clear saved credentials', value = bind('clearSavedCredentials') },
+					f:checkbox { title = LOC "$$$/S3Publisher/Connection/ClearCredentials=Clear saved credentials", value = bind('clearSavedCredentials') },
 				},
 				f:row {
 					f:spacer { width = 145 },
 					f:push_button {
-						title = 'Test connection',
+						title = LOC "$$$/S3Publisher/Connection/Test=Test connection",
 						action = function()
 							LrTasks.startAsyncTask(function()
 								local ok, responseOrError, requestError = LrTasks.pcall(function()
@@ -264,29 +264,6 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 							end, 'S3 Publisher connection test')
 						end,
 					},
-				},
-			},
-		},
-		{
-			title = 'Responsive JPEG variants',
-			f:column {
-				spacing = f:control_spacing(),
-				f:checkbox { title = 'Original · Lightroom export settings', value = bind('variantOriginal') },
-				f:static_text { title = 'The original uses the format and export settings above. Videos are published only as Original.', width = 500 },
-				f:row {
-					f:checkbox { title = 'Web thumbnail · 640 px', value = bind('variantSmall') },
-					f:checkbox { title = 'HD · 1280 px', value = bind('variantHD') },
-					f:checkbox { title = 'Full HD · 1920 px', value = bind('variantFHD') },
-				},
-				f:row {
-					f:checkbox { title = '2K · 2048 px', value = bind('variant2K') },
-					f:checkbox { title = '4K · 3840 px', value = bind('variant4K') },
-					f:checkbox { title = '8K · 7680 px', value = bind('variant8K') },
-				},
-				f:row {
-					f:static_text { title = 'JPEG quality', alignment = 'right', width = 145 },
-					f:edit_field { value = bind('variantJpegQuality'), width = 65 },
-					f:static_text { title = '%' },
 				},
 			},
 		},
@@ -311,6 +288,32 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 				f:static_text {
 					title = LOC "$$$/S3Publisher/Maintenance/VariantsDescription=Creates selected missing JPEG sizes and removes deselected sizes.",
 					width = 500,
+				},
+			},
+		},
+		{
+			title = LOC "$$$/S3Publisher/Variants/Section=Images",
+			f:column {
+				spacing = f:control_spacing(),
+				f:checkbox {
+					title = LOC "$$$/S3Publisher/Variants/Original=Original",
+					tooltip = LOC "$$$/S3Publisher/Variants/OriginalHelp=Includes Lightroom's primary image rendition.",
+					value = bind('variantOriginal'),
+				},
+				f:row {
+					f:checkbox { title = LOC "$$$/S3Publisher/Variants/8K=8K · 7680 px", value = bind('variant8K') },
+					f:checkbox { title = LOC "$$$/S3Publisher/Variants/4K=4K · 3840 px", value = bind('variant4K') },
+					f:checkbox { title = LOC "$$$/S3Publisher/Variants/2K=2K · 2048 px", value = bind('variant2K') },
+				},
+				f:row {
+					f:checkbox { title = LOC "$$$/S3Publisher/Variants/FullHD=Full HD · 1920 px", value = bind('variantFHD') },
+					f:checkbox { title = LOC "$$$/S3Publisher/Variants/HD=HD · 1280 px", value = bind('variantHD') },
+					f:checkbox { title = LOC "$$$/S3Publisher/Variants/Web=Web thumbnail · 640 px", value = bind('variantSmall') },
+				},
+				f:row {
+					f:static_text { title = LOC "$$$/S3Publisher/Variants/Quality=JPEG quality", alignment = 'right', width = 145 },
+					f:edit_field { value = bind('variantJpegQuality'), width = 65 },
+					f:static_text { title = '%' },
 				},
 			},
 		},

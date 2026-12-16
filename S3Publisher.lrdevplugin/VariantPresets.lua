@@ -29,7 +29,14 @@ function VariantPresets.selected(settings)
 	for _, preset in ipairs(VariantPresets.all) do
 		if settings[preset.setting] == true then result[#result + 1] = preset end
 	end
+	table.sort(result, function(left, right) return left.maxEdge > right.maxEdge end)
 	return result
+end
+
+function VariantPresets.originalSelected(settings)
+	-- Saved services from older plug-in versions have no explicit selection;
+	-- retain their previous behavior, which always included the primary file.
+	return not settings or settings.variantOriginal ~= false
 end
 
 function VariantPresets.quality(settings)

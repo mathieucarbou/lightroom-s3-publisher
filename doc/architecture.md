@@ -25,7 +25,7 @@ flowchart LR
 
 ## Published photo layout
 
-Each Lightroom photo has one primary object using the format chosen in Lightroom's export settings. Selected responsive JPEG renditions live beside it in a `variants/` directory. The collection's `gallery.json` manifest records the primary object and the exact variants published for each photo. Republishing updates that photo's objects and manifest entry; the manifest is read before updates so unchanged photos keep their own available-size list.
+Each Lightroom photo can publish an Original rendition using Lightroom's selected export settings and selected responsive JPEG renditions stored beside it in a `variants/` directory. Original remains at the existing root object key for compatibility and is also listed in the manifest's `variants` array. The Original option defaults on for existing services. If it is turned off, the root object is removed and the manifest's legacy top-level `key` and `url` aliases point to the first selected JPEG variant. Republishing updates the selected objects and manifest entry; maintenance sync reconciles their physical presence.
 
 ## Request signing
 
