@@ -19,6 +19,7 @@ provider.hideSections = { 'exportLocation' }
 provider.allowFileFormats = { 'JPEG' }
 provider.allowColorSpaces = { 'sRGB' }
 provider.exportPresetFields = {
+	{ key = 'LR_jpeg_quality', default = 0.9 },
 	{ key = 'provider', default = 'r2' },
 	{ key = 'endpoint', default = Profiles.all.r2.endpoint },
 	{ key = 'region', default = 'auto' },
@@ -92,7 +93,7 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 						width = 260,
 					},
 				},
-				settingField(f, 'S3 API endpoint', 'endpoint'),
+					settingField(f, 'S3 API endpoint', 'endpoint', 480),
 				settingField(f, 'Region', 'region'),
 				settingField(f, 'Bucket', 'bucket'),
 				settingField(f, 'Access Key ID', 'accessKeyId'),
@@ -107,7 +108,7 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 					f:password_field { value = bind('sessionToken'), width = 260 },
 				},
 				settingField(f, 'Object prefix', 'objectPrefix'),
-				settingField(f, 'Public base URL (optional)', 'publicBaseUrl'),
+					settingField(f, 'Public base URL (optional)', 'publicBaseUrl', 480),
 				f:row {
 					f:spacer { width = 145 },
 					f:checkbox { title = 'Use path-style addressing', value = bind('pathStyle') },
