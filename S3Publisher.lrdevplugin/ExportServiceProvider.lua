@@ -78,6 +78,24 @@ local function makeClient(settings)
 	return require('ExportServiceProviderClient').new(settings)
 end
 
+local function connectionFailureMessage(failure)
+	if type(failure) ~= 'table' then return tostring(failure or 'No response from the S3 service') end
+	if failure.status then
+		local details = {}
+		if failure.body and failure.body ~= '' then
+			local ok, parsed = pcall(function() return require('S3Xml').parseError(failure.body) end)
+			if ok and parsed then
+				if parsed.code then details[#details + 1] = parsed.code end
+				if parsed.message then details[#details + 1] = parsed.message end
+				if parsed.requestId then details[#details + 1] = 'request ' .. parsed.requestId end
+			end
+		end
+		return 'HTTP ' .. tostring(failure.status)
+			.. (#details > 0 and (': ' .. table.concat(details, ' — ')) or '')
+	end
+	return failure.message or failure.code or 'S3 network request failed'
+end
+
 function provider.sectionsForTopOfDialog(f, propertyTable)
 	return {
 		{
@@ -133,14 +151,16 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 						title = 'Test connection',
 						action = function()
 							LrTasks.startAsyncTask(function()
-								local ok, responseOrError = pcall(function()
+								local ok, responseOrError, requestError = pcall(function()
 									return makeClient(propertyTable):listObjectsV2 { maxKeys = 1 }
 								end)
 								if ok and responseOrError then
 									LrDialogs.message('Connection successful', 'S3 ListObjectsV2 returned HTTP ' .. tostring(responseOrError.status))
 								else
-									logger:error('S3 connection test failed: ' .. tostring(responseOrError))
-									LrDialogs.message('Connection failed', 'Check the endpoint, region, bucket, credentials, and redacted Lightroom log.')
+									local failure = ok and requestError or responseOrError
+									local message = connectionFailureMessage(failure)
+									logger:error('S3 connection test failed: ' .. message)
+									LrDialogs.message('Connection failed', message .. '\nCheck the endpoint, region, bucket, and credentials.')
 								end
 							end, 'S3 Publisher connection test')
 						end,
