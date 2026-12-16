@@ -1062,7 +1062,11 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 					if key ~= '' then
 						keep[key] = true
 						photoPrefixes[#photoPrefixes + 1] = variantsPrefix(key)
-						keep[thumbnailKey(key)] = true
+						if isVideo(photo) then
+							deleteObjectIfPresent(client, thumbnailKey(key))
+						else
+							keep[thumbnailKey(key)] = true
+						end
 						local head, headErr = client:headObject(key)
 						if not head then
 							if type(headErr) == 'table' and headErr.status == 404 then
