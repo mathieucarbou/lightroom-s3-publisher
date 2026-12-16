@@ -37,6 +37,7 @@ provider.exportPresetFields = {
 	{ key = 'publicBaseUrl', default = '' },
 	{ key = 'pathStyle', default = true },
 	{ key = 'includeMetadata', default = true },
+	{ key = 'variantOriginal', default = true },
 	{ key = 'variantSmall', default = true },
 	{ key = 'variantHD', default = true },
 	{ key = 'variantFHD', default = true },
@@ -58,6 +59,9 @@ function provider.startDialog(propertyTable)
 		propertyTable.LR_includeVideoFiles = true
 	end
 	if propertyTable.variantJpegQuality == nil then propertyTable.variantJpegQuality = 90 end
+	-- Existing publish services predate selectable original renditions. Keep
+	-- their current behavior unless the user explicitly turns Original off.
+	if propertyTable.variantOriginal == nil then propertyTable.variantOriginal = true end
 	local credentialStore = require 'CredentialStore'
 	propertyTable.secretAccessKey, propertyTable.sessionToken = credentialStore.retrieve(propertyTable.accessKeyId)
 	propertyTable.secretAccessKey = propertyTable.secretAccessKey or ''
@@ -107,7 +111,7 @@ end
 
 local maintenanceSettingKeys = {
 	'provider', 'endpoint', 'region', 'bucket', 'accessKeyId', 'secretAccessKey', 'sessionToken',
-	'objectPrefix', 'publicBaseUrl', 'pathStyle', 'includeMetadata', 'variantSmall', 'variantHD',
+	'objectPrefix', 'publicBaseUrl', 'pathStyle', 'includeMetadata', 'variantOriginal', 'variantSmall', 'variantHD',
 	'variantFHD', 'variant2K', 'variant4K', 'variant8K', 'variantJpegQuality',
 }
 
@@ -267,6 +271,8 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 			title = 'Responsive JPEG variants',
 			f:column {
 				spacing = f:control_spacing(),
+				f:checkbox { title = 'Original · Lightroom export settings', value = bind('variantOriginal') },
+				f:static_text { title = 'The original uses the format and export settings above. Videos are published only as Original.', width = 500 },
 				f:row {
 					f:checkbox { title = 'Web thumbnail · 640 px', value = bind('variantSmall') },
 					f:checkbox { title = 'HD · 1280 px', value = bind('variantHD') },
@@ -285,29 +291,25 @@ function provider.sectionsForTopOfDialog(f, propertyTable)
 			},
 		},
 		{
-			title = 'S3 maintenance',
+			title = LOC "$$$/S3Publisher/Maintenance/Section=S3 maintenance",
 			f:column {
 				spacing = f:control_spacing(),
+				maintenanceButton(f, LOC "$$$/S3Publisher/Maintenance/Sync=Sync all", 'sync', propertyTable,
+					LOC "$$$/S3Publisher/Maintenance/SyncHelp=Replicates Lightroom to S3: checks files and selected variants, rebuilds JSON, uploads missing items, and asks before deleting untracked objects."),
 				f:static_text {
-					title = 'Applies to published collections matching this endpoint, bucket, access key, and prefix.',
+					title = LOC "$$$/S3Publisher/Maintenance/SyncDescription=Matches S3 files, selected variants, and JSON to Lightroom. Confirms before deleting untracked objects.",
 					width = 500,
 				},
-				maintenanceButton(f, 'Update all metadata', 'metadata', propertyTable,
-					'Rebuilds gallery.json files and collections.json from Lightroom. Repairs missing or invalid JSON.'),
+				maintenanceButton(f, LOC "$$$/S3Publisher/Maintenance/Metadata=Update all metadata", 'metadata', propertyTable,
+					LOC "$$$/S3Publisher/Maintenance/MetadataHelp=Rebuilds gallery.json files and collections.json from Lightroom. Repairs missing or invalid JSON."),
 				f:static_text {
-					title = 'Rebuilds gallery.json and collections.json from Lightroom, repairing missing or invalid JSON.',
+					title = LOC "$$$/S3Publisher/Maintenance/MetadataDescription=Rebuilds gallery.json and collections.json from Lightroom, repairing missing or invalid JSON.",
 					width = 500,
 				},
-				maintenanceButton(f, 'Sync all', 'sync', propertyTable,
-					'Uploads missing primary files, updates JSON, and asks before deleting untracked objects under this prefix.'),
+				maintenanceButton(f, LOC "$$$/S3Publisher/Maintenance/Variants=Update all variants", 'variants', propertyTable,
+					LOC "$$$/S3Publisher/Maintenance/VariantsHelp=Creates selected missing JPEG sizes and removes sizes that are no longer selected."),
 				f:static_text {
-					title = 'Uploads missing files and updates JSON. Asks before deleting untracked objects under this prefix.',
-					width = 500,
-				},
-				maintenanceButton(f, 'Update all variants', 'variants', propertyTable,
-					'Creates selected missing JPEG sizes and removes sizes that are no longer selected.'),
-				f:static_text {
-					title = 'Creates selected missing JPEG sizes and removes deselected sizes.',
+					title = LOC "$$$/S3Publisher/Maintenance/VariantsDescription=Creates selected missing JPEG sizes and removes deselected sizes.",
 					width = 500,
 				},
 			},

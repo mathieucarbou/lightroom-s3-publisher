@@ -3,9 +3,9 @@ return {
 	LrSdkMinimumVersion = 5.0,
 
 	LrToolkitIdentifier = 'com.mathieucarbou.lightroom-s3-publisher',
-	LrPluginName = 'Lightroom S3 Publisher',
+	LrPluginName = LOC "$$$/S3Publisher/PluginName=Lightroom S3 Publisher",
 	LrExportServiceProvider = {
-		title = 'S3 Compatible Storage',
+		title = LOC "$$$/S3Publisher/ServiceName=S3 Compatible Storage",
 		file = 'ExportServiceProvider.lua',
 	},
 	LrLibraryMenuItems = {
