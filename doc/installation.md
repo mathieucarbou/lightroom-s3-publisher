@@ -14,7 +14,7 @@ The signed ZXP is also published there for Adobe submission. Once the plug-in is
 4. Click **Add** and select `S3Publisher.lrdevplugin`.
 5. Confirm the plug-in loads without an error.
 
-The checked-in development bundle contains readable Lua modules at its root. `make check` detects stale copies after source edits. `make package VERSION=1.0.0` also creates an isolated `.lrdevplugin` bundle for development; end users should install the ZXP or the ZIP containing the `.lrplugin` bundle.
+The checked-in development bundle contains readable Lua modules at its root. `make check` detects stale copies after source edits. `make package VERSION=1.0.1` also creates an isolated `.lrdevplugin` bundle for development; end users should install the ZXP or the ZIP containing the `.lrplugin` bundle.
 
 After installation, select **Lightroom S3 Publisher** in Plug-in Manager and confirm that it is enabled. Developers can use **Reload Plug-in** after changing the local development bundle. The screenshot below has its local path redacted.
 
