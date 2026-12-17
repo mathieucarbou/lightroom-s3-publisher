@@ -17,7 +17,7 @@
     This software is licensed under the MIT License. See the included LICENSE file.
   ]]></license-agreement>
   <products>
-    <product familyname="LightroomClassic" version="9" />
+    <product name="LightroomClassic" version="9" />
   </products>
   <files>
     <file
