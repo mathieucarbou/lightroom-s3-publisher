@@ -4,6 +4,8 @@ An open-source Adobe Lightroom Classic plug-in for publishing photos to S3-compa
 
 **Documentation:** [mathieu.carbou.me/lightroom-s3-publisher](https://mathieu.carbou.me/lightroom-s3-publisher/)
 
+![](https://mathieu.carbou.me/lightroom-s3-publisher/assets/images/plugin-manager.png) ![](https://mathieu.carbou.me/lightroom-s3-publisher/assets/images/publish-service-settings.png)
+
 ## Development status
 
 The repository contains a Lightroom Classic Publish Service with direct S3-compatible uploads, incremental updates, remote deletions, smart galleries, nested gallery hierarchies, JSON manifests, and selectable responsive JPEG variants from 640 px through 8K. The main file follows Lightroom's export format settings; variants are rendered from the current Lightroom edit for use on websites. Provider profiles cover Cloudflare R2, Backblaze B2, Wasabi, Scaleway, DigitalOcean Spaces, Amazon S3, MinIO, Garage, and custom S3 endpoints. Pure-Lua checks cover signing and core request behavior; Lightroom's GUI workflow and live provider behavior still need validation in Lightroom Classic.
