@@ -16,7 +16,11 @@ zxp="$build_dir/$base_name.zxp"
 signer=${ZXPSIGNCMD:-ZXPSignCmd}
 certificate=${ZXP_CERTIFICATE_PATH:-}
 password=${ZXP_CERTIFICATE_PASSWORD:-}
-timestamp_url=${ZXP_TIMESTAMP_URL:-http://time.certum.pl/}
+if [ "${ZXP_TIMESTAMP_URL+x}" = x ]; then
+	timestamp_url=$ZXP_TIMESTAMP_URL
+else
+	timestamp_url=http://time.certum.pl/
+fi
 
 if [ -z "$certificate" ] || [ ! -f "$certificate" ]; then
 	printf '%s\n' 'Set ZXP_CERTIFICATE_PATH to a signing certificate (.p12).' >&2
@@ -48,6 +52,10 @@ if [ -n "$symlinks" ]; then
 fi
 
 mkdir -p "$build_dir"
-"$signer" -sign "$input_dir" "$zxp" "$certificate" "$password" -tsa "$timestamp_url"
+if [ -n "$timestamp_url" ]; then
+	"$signer" -sign "$input_dir" "$zxp" "$certificate" "$password" -tsa "$timestamp_url"
+else
+	"$signer" -sign "$input_dir" "$zxp" "$certificate" "$password"
+fi
 "$signer" -verify "$zxp"
 printf '%s\n' "$zxp"

@@ -49,7 +49,7 @@ Run the available tests and report what was actually verified versus what still 
 - `LrHttp` network methods must only run inside Lightroom asynchronous tasks. The SDK's `processRenderedPhotos` callback already runs in Lightroom's task context.
 - If a local Adobe SDK copy is available, keep it under ignored `SDK/` and out of Git or release distributions unless Adobe's terms have been reviewed. Its 16.0 Readme identifies the API reference and sample plug-ins, and sample source files include Adobe-specific redistribution notices.
 - `scripts/check.sh` performs Lua syntax and unit checks; `.github/workflows/build.yml` runs those checks, packages and uploads the ZIPs, builds MkDocs in strict mode, and creates signed ZXP artifacts for version tags.
-- `.github/workflows/release.yml` only downloads artifacts from the successful tagged Build run and publishes them to GitHub Releases. ZXP packages use Adobe ZXPSignCmd and a platform-specific MXI manifest; the `.p12` signing certificate and password are GitHub Actions secrets only.
+- `.github/workflows/release.yml` only downloads artifacts from the successful tagged Build run and publishes them to GitHub Releases. The cross-platform ZXP uses Adobe ZXPSignCmd and one MXI manifest; the `.p12` signing certificate and password are GitHub Actions secrets only.
 
 ## SDK inspection notes
 

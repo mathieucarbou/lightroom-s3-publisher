@@ -21,9 +21,9 @@
   </products>
   <files>
     <file
-        source="S3Publisher.lrplugin/"
+        source="S3Publisher.lrplugin"
         destination="$modules"
-        file-type="ordinary"
+        file-type="plugin"
         products="LightroomClassic"
         minVersion="9.0" />
   </files>

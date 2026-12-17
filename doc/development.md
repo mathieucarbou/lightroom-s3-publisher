@@ -48,6 +48,8 @@ ZXPSIGNCMD=/path/to/ZXPSignCmd \
 make verify-zxp ZXP_FILE=build/zxp/lightroom-s3-publisher.zxp
 ```
 
+For a local installation test when the timestamp service is unreachable, set `ZXP_TIMESTAMP_URL=''` to sign without a timestamp. Do not use an un-timestamped package for long-term distribution; a timestamp preserves validity after the signing certificate expires.
+
 ### Create the GitHub signing secrets
 
 Download Adobe's macOS `ZXPSignCmd` from [Adobe CEP Resources](https://github.com/Adobe-CEP/CEP-Resources/tree/master/ZXPSignCMD), then run these commands in Bash. Replace `/path/to/ZXPSignCmd` with its actual path. The project name becomes the certificate's common name and a safe directory name. When prompted, enter a strong password and save it in a password manager.
