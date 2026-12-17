@@ -34,7 +34,7 @@ Packaging requires `zip` and the pinned `luamin` tool (`npm install --global lua
 
 ## Signed ZXP packages
 
-Adobe supports ZXP delivery for Lightroom Classic through Creative Cloud Desktop. The MXI manifest installs the `S3Publisher.lrplugin` folder into Lightroom's `$modules` directory; it is named to match each ZXP. Adobe currently documents platform-specific signing as a workaround for cross-platform signature issues, so releases build and verify separate macOS and Windows ZXP files.
+Adobe supports ZXP delivery for Lightroom Classic through Creative Cloud Desktop. The Lua plug-in is cross-platform, so each release builds one universal ZXP. Its MXI manifest installs the `S3Publisher.lrplugin` folder into Lightroom's `$modules` directory, and the MXI filename and extension ID match the stable ZXP name. The package is signed once on macOS for Adobe Exchange submission.
 
 To build locally, install Adobe's `ZXPSignCmd` 4.1.3 for the target operating system and `luamin@1.0.4`, then provide a signing certificate and password:
 
@@ -42,10 +42,10 @@ To build locally, install Adobe's `ZXPSignCmd` 4.1.3 for the target operating sy
 ZXPSIGNCMD=/path/to/ZXPSignCmd \
 ZXP_CERTIFICATE_PATH=/secure/path/publisher.p12 \
 ZXP_CERTIFICATE_PASSWORD='...' \
-make package-zxp VERSION=1.0.0 ZXP_PLATFORM=macos
+make package-zxp VERSION=1.0.0
 
 ZXPSIGNCMD=/path/to/ZXPSignCmd \
-make verify-zxp ZXP_FILE=build/zxp/lightroom-s3-publisher-macos.zxp
+make verify-zxp ZXP_FILE=build/zxp/lightroom-s3-publisher.zxp
 ```
 
 ### Create the GitHub signing secrets

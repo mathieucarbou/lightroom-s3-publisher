@@ -53,8 +53,7 @@ jobs:
             "lightroom-s3-publisher-${version}.zip" \
             "lightroom-s3-publisher-${version}-lrdevplugin.zip" \
             "lightroom-s3-publisher-${version}-lrdev.zip" \
-            lightroom-s3-publisher-macos.zxp \
-            lightroom-s3-publisher-windows.zxp; do
+            lightroom-s3-publisher.zxp; do
             test -f "dist/$asset" || { echo "Missing release asset: $asset" >&2; exit 1; }
           done
 

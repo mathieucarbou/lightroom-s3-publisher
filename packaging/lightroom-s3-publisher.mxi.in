@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <macromedia-extension
-    id="lightroom-s3-publisher-@PLATFORM@"
+    id="lightroom-s3-publisher"
     name="Lightroom S3 Publisher"
     requires-restart="true"
     version="@VERSION@">

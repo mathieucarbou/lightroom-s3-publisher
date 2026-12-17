@@ -2,21 +2,16 @@
 set -eu
 
 version=${1:-}
-platform=${2:-}
 if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-	printf '%s\n' 'Usage: package-zxp.sh VERSION (macos|windows)' >&2
+	printf '%s\n' 'Usage: package-zxp.sh VERSION' >&2
 	exit 2
 fi
-case "$platform" in
-	macos|windows) ;;
-	*) printf '%s\n' 'Platform must be macos or windows' >&2; exit 2 ;;
-esac
 
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 build_dir="$root/build/zxp"
 input_dir="$build_dir/input"
 bundle="$input_dir/S3Publisher.lrplugin"
-base_name="lightroom-s3-publisher-$platform"
+base_name="lightroom-s3-publisher"
 zxp="$build_dir/$base_name.zxp"
 signer=${ZXPSIGNCMD:-ZXPSignCmd}
 certificate=${ZXP_CERTIFICATE_PATH:-}
@@ -43,7 +38,7 @@ cp "$root"/src/*.lua "$bundle/"
 cp "$root/LICENSE" "$bundle/LICENSE"
 sh "$root/scripts/set-plugin-version.sh" "$version" "$bundle/Info.lua"
 sh "$root/scripts/minify-lua.sh" "$bundle"
-sed -e "s/@VERSION@/$version/g" -e "s/@PLATFORM@/$platform/g" \
+sed -e "s/@VERSION@/$version/g" \
 	"$root/packaging/lightroom-s3-publisher.mxi.in" > "$input_dir/$base_name.mxi"
 find "$input_dir" \( -name '.DS_Store' -o -name '__MACOSX' \) -prune -exec rm -rf {} +
 symlinks=$(find "$input_dir" -type l -print -quit)

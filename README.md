@@ -23,7 +23,7 @@ The Lightroom Classic SDK is optional local reference material. If installed, ke
 
 ## Release packages
 
-Each tagged release provides a manual-install ZIP containing a minified `.lrplugin`, a development `.lrdevplugin` ZIP, a source ZIP, and signed ZXP packages for macOS and Windows. ZXP signing requires the private certificate secrets documented in [development setup](https://github.com/mathieucarbou/lightroom-s3-publisher/blob/main/doc/development.md#signed-zxp-packages).
+Each tagged release provides a manual-install ZIP containing a minified `.lrplugin`, a development `.lrdevplugin` ZIP, a source ZIP, and one signed, cross-platform ZXP package. ZXP signing requires the private certificate secrets documented in [development setup](https://github.com/mathieucarbou/lightroom-s3-publisher/blob/main/doc/development.md#signed-zxp-packages).
 
 ## Checks
 
