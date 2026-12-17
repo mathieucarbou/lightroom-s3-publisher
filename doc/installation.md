@@ -2,9 +2,24 @@
 
 ## Install from a release
 
-Download the latest packages from [GitHub Releases](https://github.com/mathieucarbou/lightroom-s3-publisher/releases). The manual ZIP contains the `.lrplugin` folder; extract it and add that folder in **File → Plug-in Manager → Add**.
+Download the signed `lightroom-s3-publisher.zxp` from [GitHub Releases](https://github.com/mathieucarbou/lightroom-s3-publisher/releases) or Adobe Exchange. Install the ZXP with Adobe's [Unified Plugin Installer Agent (UPIA)](https://helpx.adobe.com/creative-cloud/apps/integration-with-other-apps/manage-plugins/install-plugins-using-upia-tool.html). Keep the file in Downloads for the commands below, or substitute its actual path.
 
-The signed ZXP is also published there for Adobe submission. Once the plug-in is available in Adobe's catalog, users can install and update it through Creative Cloud Desktop. The ZXP's MXI manifest installs the `.lrplugin` bundle in Lightroom Classic's Modules folder.
+**macOS:** Open Terminal and run:
+
+```sh
+"/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent" \
+  --install "$HOME/Downloads/lightroom-s3-publisher.zxp"
+```
+
+**Windows:** Open Command Prompt and run:
+
+```bat
+"C:\Program Files\Common Files\Adobe\Adobe Desktop Common\RemoteComponents\UPI\UnifiedPluginInstallerAgent\UnifiedPluginInstallerAgent.exe" /install "%USERPROFILE%\Downloads\lightroom-s3-publisher.zxp"
+```
+
+Alternatively, download the versioned manual-install ZIP from GitHub Releases and extract it. In Lightroom Classic, choose **File → Plug-in Manager → Add** and select the `.lrplugin` folder inside the extracted ZIP. UPIA installs the `.zxp`, not the ZIP.
+
+After installation, open **File → Plug-in Manager** in Lightroom Classic and confirm that **Lightroom S3 Publisher** is enabled. If it does not appear, restart Lightroom Classic and check Plug-in Manager again.
 
 ## Development installation
 

@@ -10,7 +10,26 @@ An open-source Adobe Lightroom Classic plug-in for publishing photos to S3-compa
 
 The repository contains a Lightroom Classic Publish Service with direct S3-compatible uploads, incremental updates, remote deletions, smart galleries, nested gallery hierarchies, JSON manifests, and selectable responsive JPEG variants from 640 px through 8K. The main file follows Lightroom's export format settings; variants are rendered from the current Lightroom edit for use on websites. Provider profiles cover Cloudflare R2, Backblaze B2, Wasabi, Scaleway, DigitalOcean Spaces, Amazon S3, MinIO, Garage, and custom S3 endpoints. Pure-Lua checks cover signing and core request behavior; Lightroom's GUI workflow and live provider behavior still need validation in Lightroom Classic.
 
-## Load in Lightroom Classic
+## Install a release
+
+Download the signed `lightroom-s3-publisher.zxp` from the [GitHub Releases](https://github.com/mathieucarbou/lightroom-s3-publisher/releases) page or from Adobe Exchange, then install it with Adobe's Unified Plugin Installer Agent (UPIA). Keep the downloaded file in your Downloads folder, or replace the path below with its actual location.
+
+**macOS** — run this in Terminal:
+
+```sh
+"/Library/Application Support/Adobe/Adobe Desktop Common/RemoteComponents/UPI/UnifiedPluginInstallerAgent/UnifiedPluginInstallerAgent.app/Contents/MacOS/UnifiedPluginInstallerAgent" \
+  --install "$HOME/Downloads/lightroom-s3-publisher.zxp"
+```
+
+**Windows** — run this in Command Prompt (adjust the downloaded file path if needed):
+
+```bat
+"C:\Program Files\Common Files\Adobe\Adobe Desktop Common\RemoteComponents\UPI\UnifiedPluginInstallerAgent\UnifiedPluginInstallerAgent.exe" /install "%USERPROFILE%\Downloads\lightroom-s3-publisher.zxp"
+```
+
+You can also download the versioned manual-install ZIP from GitHub Releases. Extract it, then in Lightroom Classic open **File → Plug-in Manager → Add** and select the included `.lrplugin` folder. The ZIP is not an input to UPIA; use the `.zxp` for the command-line installation above.
+
+## Development installation
 
 1. Open **File → Plug-in Manager**.
 2. From the repository root, run `make sync-plugin` after changing Lua modules under `src/`.
