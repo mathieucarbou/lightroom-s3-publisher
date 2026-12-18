@@ -975,8 +975,8 @@ local function refreshedManifestPhoto(photo, remoteId, settings, old)
 	return item
 end
 
-local function updateServiceManifests(client, settings, service, reportProgress)
-	local collections = publishedCollections(service)
+local function updateServiceManifests(client, settings, service, reportProgress, collectionsOverride, updateIndex)
+	local collections = collectionsOverride or publishedCollections(service)
 	local summary = { collections = #collections, photos = 0, titles = 0, descriptions = 0, keywords = 0, dates = 0 }
 	for _, collection in ipairs(collections) do
 		local info = collection:getCollectionInfoSummary()
@@ -1011,8 +1011,10 @@ local function updateServiceManifests(client, settings, service, reportProgress)
 		writeManifestItems(client, settings, prefix, collection:getName(), photos)
 		if reportProgress then reportProgress('Writing gallery.json — ' .. collection:getName()) end
 	end
-	writeCollectionIndex(client, settings, service.catalog)
-	if reportProgress then reportProgress('Writing collections.json') end
+	if updateIndex then
+		writeCollectionIndex(client, settings, service.catalog)
+		if reportProgress then reportProgress('Writing collections.json') end
+	end
 	return summary
 end
 
@@ -1083,7 +1085,7 @@ local function restoreMissingPhoto(client, settings, photo, key, collectionInfo)
 	return key
 end
 
-function PublishServiceProvider.runMaintenance(action, currentSettings, taskProgress)
+function PublishServiceProvider.runMaintenance(action, currentSettings, taskProgress, targetItem)
 	if type(currentSettings) ~= 'table' or not currentSettings.endpoint or currentSettings.endpoint == '' then
 		LrDialogs.message('S3 settings unavailable',
 			'Reopen the publish service settings, enter the S3 endpoint and bucket, then click the maintenance action again.')
@@ -1091,12 +1093,36 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 	end
 	local catalog = LrApplication.activeCatalog()
 	local services = catalog:getPublishServices('com.mathieucarbou.lightroom-s3-publisher') or {}
+	local targetPrefix
+	if targetItem then
+		if targetItem.getCollectionInfoSummary then
+			targetPrefix = collectionPrefix(currentSettings, targetItem:getCollectionInfoSummary())
+		else
+			local info = targetItem:getCollectionSetInfoSummary()
+			targetPrefix = trimPrefix(info.remoteId)
+			if targetPrefix == '' then targetPrefix = prefixFromHierarchy(currentSettings, info.parents, info.name) end
+		end
+	end
 	local matched = {}
 	for _, service in ipairs(services) do
 		local serviceSettings = service:getPublishSettings()
-		if storageMatches(currentSettings, serviceSettings) then
+		if storageMatches(currentSettings, serviceSettings)
+			and (not targetItem or targetItem:getService() == service) then
 			matched[#matched + 1] = { service = service, settings = serviceSettings }
 		end
+	end
+	local function serviceCollections(service)
+		local all = publishedCollections(service)
+		if not targetItem then return all end
+		if targetItem.getCollectionInfoSummary then return { targetItem } end
+		local result = {}
+		for _, collection in ipairs(all) do
+			local prefix = collectionPrefix(currentSettings, collection:getCollectionInfoSummary())
+			if prefix == targetPrefix or prefix:sub(1, #targetPrefix + 1) == targetPrefix .. '/' then
+				result[#result + 1] = collection
+			end
+		end
+		return result
 	end
 	if #matched == 0 then
 		LrDialogs.message('No matching S3 publish service',
@@ -1110,7 +1136,7 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 	end
 	local progressTotal, progressDone = #matched, 0
 	for _, entry in ipairs(matched) do
-		for _, collection in ipairs(publishedCollections(entry.service)) do
+		for _, collection in ipairs(serviceCollections(entry.service)) do
 			progressTotal = progressTotal + 1
 			for _, _ in ipairs(currentPublishedPhotos(collection)) do progressTotal = progressTotal + 1 end
 		end
@@ -1136,10 +1162,11 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 		validateVariantSelection(entry.service, settings)
 		local client = require('ExportServiceProviderClient').new(settings)
 		if action == 'metadata' then
-			local result = updateServiceManifests(client, settings, entry.service, reportProgress)
+			local result = updateServiceManifests(client, settings, entry.service, reportProgress,
+				serviceCollections(entry.service), not targetItem)
 			for key, value in pairs(result) do metadataSummary[key] = metadataSummary[key] + value end
 		elseif action == 'variants' then
-			for _, collection in ipairs(publishedCollections(entry.service)) do
+			for _, collection in ipairs(serviceCollections(entry.service)) do
 				local info = collection:getCollectionInfoSummary()
 				local updates, order, existing = {}, {}, {}
 				local oldPhotos = readManifestPhotosForRebuild(client, collectionPrefix(settings, info))
@@ -1192,12 +1219,14 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 				writeManifestItems(client, settings, collectionPrefix(settings, info), collection:getName(), items)
 				reportProgress('Writing gallery.json — ' .. collection:getName())
 			end
-			writeCollectionIndex(client, settings, catalog)
-			reportProgress('Writing collections.json')
+			if not targetItem then
+				writeCollectionIndex(client, settings, catalog)
+				reportProgress('Writing collections.json')
+			end
 		elseif action == 'sync' then
 			local keep, photoPrefixes = {}, {}
-			local scope = trimPrefix(settings.objectPrefix)
-			for _, collection in ipairs(publishedCollections(entry.service)) do
+			local scope = targetPrefix or trimPrefix(settings.objectPrefix)
+			for _, collection in ipairs(serviceCollections(entry.service)) do
 				local info = collection:getCollectionInfoSummary()
 				local prefix = collectionPrefix(settings, info)
 				local oldPhotos = readManifestPhotosForRebuild(client, prefix)
@@ -1283,10 +1312,12 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 				writeManifestItems(client, settings, prefix, collection:getName(), manifestItems)
 				reportProgress('Writing gallery.json — ' .. collection:getName())
 			end
-			local rootKey = scope == '' and 'collections.json' or scope .. '/collections.json'
-			writeCollectionIndex(client, settings, catalog)
-			reportProgress('Writing collections.json')
-			keep[rootKey] = true
+			if not targetItem then
+				local rootKey = scope == '' and 'collections.json' or scope .. '/collections.json'
+				writeCollectionIndex(client, settings, catalog)
+				reportProgress('Writing collections.json')
+				keep[rootKey] = true
+			end
 			local listing, err = client:listObjectsAll(scope)
 			if not listing then error(formatError(err)) end
 			local stale = {}
@@ -1308,7 +1339,8 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 				taskProgress.onProgress('Checking for untracked S3 files', progressDone, math.max(progressTotal, 1))
 			end
 			if #stale > 0 and LrDialogs.confirm('Remove S3 items not present in Lightroom?',
-				'This will delete ' .. #stale .. ' object(s) under the configured prefix "'
+				'This will delete ' .. #stale .. ' object(s) under the '
+				.. (targetItem and 'selected gallery/folder prefix "' or 'configured prefix "')
 					.. (scope ~= '' and scope or '(bucket root)')
 					.. '". Existing published files that are still in Lightroom will be kept.',
 				'Delete', 'Cancel') ~= 'ok' then

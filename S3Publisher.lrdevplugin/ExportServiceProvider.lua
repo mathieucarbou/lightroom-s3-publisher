@@ -115,9 +115,10 @@ local maintenanceSettingKeys = {
 	'variantFHD', 'variant2K', 'variant4K', 'variant8K', 'variantJpegQuality',
 }
 
-local function maintenanceQueueKey(actionName, settings)
+local function maintenanceQueueKey(actionName, settings, targetItem)
 	return table.concat({ actionName, settings.endpoint or '', settings.bucket or '',
-		settings.accessKeyId or '', settings.objectPrefix or '' }, '\0')
+		settings.accessKeyId or '', settings.objectPrefix or '',
+		targetItem and tostring(targetItem) or 'all' }, '\0')
 end
 
 local function maintenanceTitle(actionName)
@@ -142,7 +143,7 @@ local function runMaintenanceQueue()
 						progress:setCaption(caption)
 						progress:setPortionComplete(completed, total)
 					end,
-				})
+				}, job.targetItem)
 			end)
 			progress:done()
 			maintenanceQueued[job.key] = nil
@@ -154,7 +155,7 @@ local function runMaintenanceQueue()
 	end, 'S3 Publisher maintenance queue')
 end
 
-local function maintenanceButton(f, title, actionName, settings, helpText)
+local function maintenanceButton(f, title, actionName, settings, helpText, targetItem)
 	return f:push_button {
 		title = title,
 		tooltip = helpText,
@@ -162,7 +163,7 @@ local function maintenanceButton(f, title, actionName, settings, helpText)
 			-- Lightroom's property table is a proxy; pairs() does not reliably copy it.
 			local snapshot = {}
 			for _, key in ipairs(maintenanceSettingKeys) do snapshot[key] = settings[key] end
-			local key = maintenanceQueueKey(actionName, snapshot)
+			local key = maintenanceQueueKey(actionName, snapshot, targetItem)
 			if maintenanceQueued[key] then
 				LrDialogs.message('S3 maintenance already queued',
 					'This action is already running or waiting in the background queue.')
@@ -177,10 +178,52 @@ local function maintenanceButton(f, title, actionName, settings, helpText)
 			progress:setCancelable(false)
 			maintenanceQueue[#maintenanceQueue + 1] = {
 				key = key, action = actionName, settings = snapshot, progress = progress,
+				targetItem = targetItem,
 			}
 			runMaintenanceQueue()
 		end,
 	}
+end
+
+-- Lightroom adds its native Edit… context-menu command when this callback is
+-- present. Keep the dialog scoped to the gallery selected in the Publish panel.
+local function maintenanceView(f, publishSettings, info, targetItem, label)
+	if not targetItem then return f:column { f:static_text { title = 'Select an existing gallery or folder to run maintenance.' } } end
+	local title = info and (info.name or info.LR_liveName) or targetItem:getName()
+	return f:column {
+		spacing = f:control_spacing(),
+		f:static_text { title = 'S3 maintenance for ' .. label .. ' “' .. title .. '”' },
+		f:static_text { title = 'These actions are limited to this ' .. label .. ' and its nested galleries.' },
+		maintenanceButton(f, 'Sync with Lightroom', 'sync', publishSettings,
+			'Reconcile S3 objects only inside this ' .. label .. ' prefix.', targetItem),
+		maintenanceButton(f, 'Update gallery metadata', 'metadata', publishSettings,
+			'Rebuild manifests for galleries inside this ' .. label .. '.', targetItem),
+		maintenanceButton(f, 'Update gallery variants', 'variants', publishSettings,
+			'Reconcile responsive files and manifests inside this ' .. label .. '.', targetItem),
+	}
+end
+
+local function findCollectionSet(container, name)
+	if not container or type(name) ~= 'string' then return nil end
+	for _, set in ipairs(container:getChildCollectionSets() or {}) do
+		if set:getName() == name then return set end
+		local found = findCollectionSet(set, name)
+		if found then return found end
+	end
+	return nil
+end
+
+function provider.viewForCollectionSettings(f, publishSettings, info)
+	local collection = info and info.publishedCollection
+	return maintenanceView(f, publishSettings, info, collection, 'gallery')
+end
+
+function provider.viewForCollectionSetSettings(f, publishSettings, info)
+	local collectionSet = info and (info.publishedCollectionSet or info.collectionSet)
+	if not collectionSet and info then
+		collectionSet = findCollectionSet(info.publishService, info.name or info.LR_liveName)
+	end
+	return maintenanceView(f, publishSettings, info, collectionSet, 'folder')
 end
 
 local function connectionFailureMessage(failure)

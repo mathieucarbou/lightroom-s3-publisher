@@ -16,7 +16,7 @@ Lightroom queues new photos and photos edited in the Library or Develop module a
 
 When a photo is removed from a published collection, Lightroom marks it **Deleted Photos To Remove**. On the next Publish, the plug-in deletes the main object and all generated variants, updates the collection manifest, and confirms each successful deletion back to Lightroom. Deleting a source photo from the catalog uses Lightroom's confirmation dialog before its published S3 copy is removed. Bucket versioning or object lock policies may affect whether a remote deletion is permanent.
 
-The plug-in follows Lightroom's publish queues by default. Publisher settings also offer explicit **Sync all**, **Update all metadata**, and **Update all variants** actions for reconciling existing objects and manifests; see [configuration](configuration.md#maintenance-actions) for their scope and deletion behavior.
+The plug-in follows Lightroom's publish queues by default. Publisher settings also offer explicit **Sync all**, **Update all metadata**, and **Update all variants** actions for reconciling existing objects and manifests. For targeted maintenance, right-click a published gallery or folder and choose its **Edit…** command; the dialog offers Sync, metadata, and variant actions scoped to that gallery or folder subtree. See [configuration](configuration.md#maintenance-actions) for details and deletion behavior.
 
 Collection renames and moves run asynchronously and appear in Lightroom's progress list with captions for listing, copying, manifest updates, Lightroom path updates, and cleanup. You can continue working while the move runs.
 

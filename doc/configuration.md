@@ -26,11 +26,23 @@ The service exposes a provider profile plus editable S3 connection settings.
 
 ## Maintenance actions
 
-The S3 maintenance section applies to saved publish services that use the same endpoint, region, bucket, access key ID, addressing style, and object prefix as the settings dialog.
+The S3 maintenance section applies to saved publish services that use the same endpoint, region, bucket, access key ID, addressing style, and object prefix as the settings dialog. For routine work, maintenance is also available from Lightroom's contextual **Edit…** dialogs: right-click a published gallery and choose **Edit Gallery…**, or right-click a folder and choose **Edit Folder…**. These dialogs offer **Sync with Lightroom**, **Update gallery metadata**, and **Update gallery variants** for the selected item.
+
+When opened for a gallery, the contextual actions are limited to that gallery. When opened for a folder, they cover every gallery in that folder and its nested folders. They do not process sibling galleries or folders.
+
+Right-click a folder and choose **Edit Folder…** to open its scoped maintenance actions:
+
+![Folder maintenance dialog with Sync, metadata, and variant actions](assets/images/maintenance-folder.png)
+
+The same actions are available from **Edit Gallery…** for a regular or smart gallery:
+
+![Smart gallery maintenance dialog with Sync, metadata, and variant actions](assets/images/maintenance-gallery.png)
 
 - **Update all metadata** rebuilds each affected `gallery.json` from Lightroom's published collections and photos, then writes `collections.json` at the configured prefix root. It can recreate missing or invalid JSON files. Photo entries include optional title, description, keyword array, capture time, and `updatedAt` timestamp; absent metadata fields are omitted.
 - **Sync all** is a one-way Lightroom → S3 reconciliation. It checks the Original object with `HEAD` when Original is selected, and checks selected JPEG variants against objects physically listed in S3. Missing selected files are restored; deselected files are removed. It rebuilds each non-empty collection's `gallery.json` from Lightroom metadata and rewrites `collections.json`. A published photo with no saved remote ID is uploaded as new and its ID is recorded in the catalog. Existing objects are not compared by content or overwritten when present. Finally, it lists objects below the configured prefix and asks before deleting objects absent from Lightroom. With an empty prefix, the scope is the whole bucket. If multiple publish services share the same bucket and prefix, Sync all stops and asks for distinct prefixes to avoid deleting another service's files.
 - **Update all variants** reconciles the selected Original and responsive JPEG variants for published photos, restores selected files that are missing, removes deselected files, and updates the gallery manifests. It does not change videos; they remain governed by Lightroom's Video panel and have no JPEG variants.
+
+The contextual **Sync with Lightroom** uses the same reconciliation behavior as **Sync all**, but lists and checks for untracked objects only below the selected gallery or folder prefix. If you confirm deletion, only stale objects inside that selected scope are removed. Contextual metadata and variant updates rebuild manifests and reconcile renditions only for galleries inside that scope. These targeted actions leave the service-wide `collections.json` index alone.
 
 Maintenance actions run as Lightroom background tasks through a serial queue, so the configuration window can be closed while they continue. Each accepted action appears in Lightroom's progress list at the top left of the catalog window, including jobs waiting in the queue; the caption shows the collection and photo currently being processed. Closing the configuration window does not cancel them. An identical action for the same endpoint, bucket, access key ID, and prefix is only queued once while running or waiting; other actions are processed sequentially.
 
