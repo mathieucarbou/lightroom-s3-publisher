@@ -36,7 +36,7 @@ You can also download the versioned manual-install ZIP from GitHub Releases. Ext
 3. Choose **Add** and select `S3Publisher.lrdevplugin`.
 4. Confirm that Lightroom lists **Lightroom S3 Publisher** without a plug-in load error.
 
-The checked-in development bundle contains the pure Lua modules at its root because Lightroom resolves toolkit scripts there. `make check` detects stale copies. To load an isolated generated bundle instead, run `make package VERSION=1.0.1` and add `build/package/development-plugin/S3Publisher.lrdevplugin`.
+The checked-in development bundle contains the pure Lua modules at its root because Lightroom resolves toolkit scripts there. `make check` detects stale copies. To load an isolated generated bundle instead, run `make package VERSION=1.2.0` and add `build/package/development-plugin/S3Publisher.lrdevplugin`.
 
 The Lightroom Classic SDK is optional local reference material. If installed, keep it under the ignored `SDK/` directory; development checks and packaging do not require it. Do not include Adobe SDK files in Git or release archives.
 

@@ -1,9 +1,9 @@
 #!/usr/bin/env sh
 set -eu
 
-version=${1:-1.0.1}
+version=${1:-1.2.0}
 if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-	printf '%s\n' 'Version must use MAJOR.MINOR.PATCH, for example 1.0.1' >&2
+	printf '%s\n' 'Version must use MAJOR.MINOR.PATCH, for example 1.2.0' >&2
 	exit 2
 fi
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
