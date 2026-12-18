@@ -326,6 +326,23 @@ local objectTarget = s3:target('Album/été 10%.jpg')
 equal(objectTarget.url,
 	'https://storage.example.test/base/photos/Album/%C3%A9t%C3%A9%2010%25.jpg',
 	'path-style S3 object URL')
+local bucketScopedS3 = S3Client.new {
+	endpoint = 'https://account.r2.cloudflarestorage.com/photos',
+	region = 'auto',
+	bucket = 'photos',
+	accessKeyId = 'AKIDEXAMPLE',
+	secretAccessKey = 'secret',
+	pathStyle = true,
+	crypto = realCrypto,
+	clock = function() return '20260504T120000Z' end,
+	http = { request = function() return { status = 200, body = '' } end },
+}
+equal(bucketScopedS3:target('Album/photo.jpg').url,
+	'https://account.r2.cloudflarestorage.com/photos/Album/photo.jpg',
+	'Cloudflare bucket S3 API URL is not double-prefixed')
+equal(bucketScopedS3:target(nil).url,
+	'https://account.r2.cloudflarestorage.com/photos',
+	'Cloudflare bucket S3 API URL lists the configured bucket')
 local listResponse = s3:listObjectsV2 { prefix = 'Album/été', maxKeys = 25 }
 equal(listResponse.status, 200, 'S3 request status')
 equal(sentRequest.url,

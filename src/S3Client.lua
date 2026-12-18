@@ -31,7 +31,12 @@ function S3Client:target(objectKey, parameters)
 	local pathParts = { self.basePath }
 	local encodedBucket = Uri.encode(self.options.bucket, true)
 	if self.options.pathStyle ~= false then
-		pathParts[#pathParts + 1] = '/' .. encodedBucket
+		-- Cloudflare's bucket Settings page exposes an S3 API URL that already
+		-- ends in the bucket name. Accept that exact value as the endpoint while
+		-- retaining the usual account-level endpoint behavior for other clients.
+		local endpointPath = self.basePath:gsub('/+$', '')
+		local bucketAlreadyInEndpoint = endpointPath:sub(-#encodedBucket - 1) == '/' .. encodedBucket
+		if not bucketAlreadyInEndpoint then pathParts[#pathParts + 1] = '/' .. encodedBucket end
 	else
 		host = encodedBucket .. '.' .. host
 	end
