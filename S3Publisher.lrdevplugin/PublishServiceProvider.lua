@@ -2,12 +2,34 @@ local LrApplication = import 'LrApplication'
 local LrDialogs = import 'LrDialogs'
 local LrExportSession = import 'LrExportSession'
 local LrFileUtils = import 'LrFileUtils'
+local LrLogger = import 'LrLogger'
 local LrPathUtils = import 'LrPathUtils'
 local LrProgressScope = import 'LrProgressScope'
 local LrTasks = import 'LrTasks'
 local PublicationPaths = require 'PublicationPaths'
 local VariantPresets = require 'VariantPresets'
 local MimeTypes = require 'MimeTypes'
+
+local logger = LrLogger('S3Publisher')
+logger:enable('logfile')
+
+local function loggedCallback(name, callback)
+	return function(...)
+		local stage = 'starting'
+		local function setStage(value) stage = value end
+		local arguments = { ... }
+		local argumentCount = select('#', ...)
+		arguments[argumentCount + 1] = setStage
+		local ok, failure = LrTasks.pcall(function()
+			return callback(unpack(arguments, 1, argumentCount + 1))
+		end)
+		if not ok then
+			local message = name .. ' failed during ' .. stage .. ': ' .. tostring(failure)
+			logger:error(message)
+			error(message)
+		end
+	end
+end
 
 local PublishServiceProvider = {}
 local trimPrefix = PublicationPaths.trimPrefix
@@ -472,42 +494,69 @@ local function readManifestPhotosForRebuild(client, prefix)
 	error(photos)
 end
 
-local function manifestPhotos(client, prefix, publishedPhotos, settings, remoteIdSequence, omitIds, updates, updateOrder)
+local function manifestPhotos(client, prefix, publishedPhotos, settings, remoteIdSequence, omitIds, updates, updateOrder,
+	setStage)
+	if setStage then setStage('reading the current gallery manifest') end
 	local existing = readManifestPhotos(client, prefix)
 	local known, updateIdsByLocalIdentifier = {}, {}
-	for _, photo in ipairs(existing) do known[tostring(photo.id or '')] = true end
+	if setStage then setStage('indexing existing manifest entries') end
+	for _, photo in ipairs(existing) do
+		if type(photo) == 'table' then known[tostring(photo.id or '')] = true end
+	end
+	if setStage then setStage('indexing manifest updates') end
 	for id, photo in pairs(updates or {}) do
 		known[tostring(id)] = true
-		if photo.localIdentifier then updateIdsByLocalIdentifier[tostring(photo.localIdentifier)] = tostring(id) end
+		if type(photo) == 'table' and photo.localIdentifier then
+			updateIdsByLocalIdentifier[tostring(photo.localIdentifier)] = tostring(id)
+		end
 	end
 	local order = {}
+	if setStage then setStage('matching Lightroom photos with manifest entries') end
 	for _, publishedPhoto in ipairs(publishedPhotos) do
-		local photo = publishedPhoto:getPhoto()
-		local remoteId = updateIdsByLocalIdentifier[tostring(photo.localIdentifier)]
-			or tostring(publishedPhoto:getRemoteId() or '')
-		if remoteId ~= '' then
-			order[#order + 1] = remoteId
-			if not known[remoteId] then
-				local fallback = manifestPhoto(photo, remoteId, settings, {})
-				updates = updates or {}
-				updateOrder = updateOrder or {}
-				updates[remoteId] = fallback
-				updateOrder[#updateOrder + 1] = remoteId
-				known[remoteId] = true
+		if setStage then setStage('reading the Lightroom published-photo ID') end
+		local publishedRemoteId = tostring(publishedPhoto:getRemoteId() or '')
+		-- Lightroom may still include a deleted item in getPublishedPhotos().
+		-- Do not dereference its photo object when this callback is removing it.
+		if publishedRemoteId == '' or not (omitIds and omitIds[publishedRemoteId]) then
+			if setStage then setStage('resolving the Lightroom photo object') end
+			local photo = publishedPhoto:getPhoto()
+			local remoteId
+			if photo then
+				if setStage then setStage('matching the photo local identifier') end
+				remoteId = updateIdsByLocalIdentifier[tostring(photo.localIdentifier)]
+			end
+			remoteId = remoteId or publishedRemoteId
+			if remoteId ~= '' and not (omitIds and omitIds[remoteId]) then
+				order[#order + 1] = remoteId
+				if not known[remoteId] and photo then
+					if setStage then setStage('building a manifest entry for a published photo') end
+					local fallback = manifestPhoto(photo, remoteId, settings, {})
+					updates = updates or {}
+					updateOrder = updateOrder or {}
+					updates[remoteId] = fallback
+					updateOrder[#updateOrder + 1] = remoteId
+					known[remoteId] = true
+				end
 			end
 		end
 	end
+	if setStage then setStage('merging the manifest photo list') end
 	return require('GalleryManifest').mergePhotos(existing, updates, updateOrder,
 		remoteIdSequence or order, omitIds)
 end
 
-local function writeManifest(client, settings, prefix, title, photos, remoteIdSequence, omitIds, updates, updateOrder)
-	local items = manifestPhotos(client, prefix, photos, settings, remoteIdSequence, omitIds, updates, updateOrder)
+local function writeManifest(client, settings, prefix, title, photos, remoteIdSequence, omitIds, updates, updateOrder,
+	setStage)
+	local items = manifestPhotos(client, prefix, photos, settings, remoteIdSequence, omitIds, updates, updateOrder,
+		setStage)
 	if #items == 0 then
+		if setStage then setStage('removing an empty gallery manifest') end
 		deleteObjectIfPresent(client, manifestKey(prefix))
 		return nil
 	end
+	if setStage then setStage('encoding the gallery manifest') end
 	local data = require('GalleryManifest').build(title or 'Published Photos', items)
+	if setStage then setStage('uploading the gallery manifest') end
 	local response, err = client:putObjectData(manifestKey(prefix), data, 'application/json; charset=utf-8')
 	if not response then error(formatError(err)) end
 	return publicUrl(settings, manifestKey(prefix))
@@ -520,6 +569,20 @@ local function writeManifestItems(client, settings, prefix, title, items)
 	local response, err = client:putObjectData(key, data, 'application/json; charset=utf-8')
 	if not response then error(formatError(err)) end
 	return publicUrl(settings, key)
+end
+
+local function removeManifestPhotos(client, settings, prefix, title, omitIds, setStage)
+	if setStage then setStage('reading the current gallery manifest') end
+	local existing = readManifestPhotos(client, prefix)
+	if setStage then setStage('removing deleted photo IDs from the manifest') end
+	local items = require('GalleryManifest').mergePhotos(existing, nil, nil, nil, omitIds)
+	if #items == 0 then
+		if setStage then setStage('removing an empty gallery manifest') end
+		deleteObjectIfPresent(client, manifestKey(prefix))
+		return nil
+	end
+	if setStage then setStage('writing the updated gallery manifest') end
+	return writeManifestItems(client, settings, prefix, title, items)
 end
 
 local function storageMatches(left, right)
@@ -1360,7 +1423,7 @@ function PublishServiceProvider.runMaintenance(action, currentSettings, taskProg
 		or 'S3 objects and gallery manifests now match Lightroom.')
 end
 
-function PublishServiceProvider.processRenderedPhotos(functionContext, exportContext)
+local function processRenderedPhotos(functionContext, exportContext)
 	local settings = exportContext.propertyTable
 	local client = require('ExportServiceProviderClient').new(settings)
 	local session = exportContext.exportSession
@@ -1496,11 +1559,15 @@ function PublishServiceProvider.processRenderedPhotos(functionContext, exportCon
 	end
 end
 
-function PublishServiceProvider.deletePhotosFromPublishedCollection(settings, remoteIds, deletedCallback, localCollectionId)
+PublishServiceProvider.processRenderedPhotos = loggedCallback(
+	'Publish or republish collection photos', processRenderedPhotos)
+
+local function deletePhotosFromPublishedCollection(settings, remoteIds, deletedCallback, localCollectionId, setStage)
+	setStage('creating the S3 client')
 	local client = require('ExportServiceProviderClient').new(settings)
 	local deletedIds = {}
+	setStage('looking up the Lightroom collection')
 	local collection = LrApplication.activeCatalog():getPublishedCollectionByLocalIdentifier(localCollectionId)
-	local publishedPhotos = collection and collection:getPublishedPhotos() or {}
 	local collectionInfo = collection and collection:getCollectionInfoSummary()
 	local prefix = ''
 	if collectionInfo and collectionInfo.isDefaultCollection then
@@ -1509,15 +1576,22 @@ function PublishServiceProvider.deletePhotosFromPublishedCollection(settings, re
 		prefix = trimPrefix(collectionInfo.remoteId or collection:getRemoteId())
 	end
 	for _, remoteId in ipairs(remoteIds) do
+		setStage('deleting remote photo ' .. tostring(remoteId))
 		deletePhotoObjects(client, tostring(remoteId))
 		deletedIds[tostring(remoteId)] = true
 		if collection then
-			writeManifest(client, settings, prefix, collection:getName(), publishedPhotos, nil, deletedIds)
-			writeCollectionIndex(client, settings, collection.catalog)
+			setStage('updating the gallery manifest')
+			removeManifestPhotos(client, settings, prefix, collection:getName(), deletedIds, setStage)
+			setStage('updating the collection index')
+			writeCollectionIndex(client, settings, LrApplication.activeCatalog())
 		end
+		setStage('confirming deletion to Lightroom')
 		deletedCallback(remoteId)
 	end
 end
+
+PublishServiceProvider.deletePhotosFromPublishedCollection = loggedCallback(
+	'Delete photos from published collection', deletePhotosFromPublishedCollection)
 
 function PublishServiceProvider.deletePublishedCollection(settings, info)
 	local prefix = trimPrefix(info.remoteId)
