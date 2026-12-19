@@ -1,6 +1,6 @@
 .PHONY: check lint test sync-plugin package package-zxp verify-zxp
 
-VERSION ?= 1.2.0
+VERSION ?= 1.2.1
 ZXP_FILE ?= build/zxp/lightroom-s3-publisher.zxp
 
 check:
