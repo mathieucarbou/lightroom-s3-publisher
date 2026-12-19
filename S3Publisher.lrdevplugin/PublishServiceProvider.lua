@@ -457,7 +457,9 @@ local function manifestPhoto(photo, key, settings, variants)
 	if keywords then item.keywords = keywords end
 	item.dateTaken = metadataValue(photo, 'dateTimeOriginalISO8601')
 		or metadataValue(photo, 'dateTimeISO8601')
-	item.updatedAt = nowIso8601()
+	local modifiedAt = nowIso8601()
+	item.updatedAt = modifiedAt
+	item.metadataUpdatedAt = modifiedAt
 	if video then
 		for _, field in ipairs({ 'duration', 'frameRate' }) do
 			local value = metadataValue(photo, field)
@@ -465,6 +467,19 @@ local function manifestPhoto(photo, key, settings, variants)
 		end
 	end
 	return item
+end
+
+local function metadataWasChanged(old, new)
+	for _, key in ipairs({ 'title', 'description', 'keywords', 'dateTaken', 'creator', 'copyright',
+		'duration', 'frameRate' }) do
+		local left, right = old[key], new[key]
+		if type(left) == 'table' or type(right) == 'table' then
+			if require('Json').encode(left) ~= require('Json').encode(right) then return true end
+		elseif left ~= right then
+			return true
+		end
+	end
+	return false
 end
 
 local function manifestKey(prefix)
@@ -498,16 +513,29 @@ local function manifestPhotos(client, prefix, publishedPhotos, settings, remoteI
 	setStage)
 	if setStage then setStage('reading the current gallery manifest') end
 	local existing = readManifestPhotos(client, prefix)
-	local known, updateIdsByLocalIdentifier = {}, {}
+	local known, existingById, updateIdsByLocalIdentifier = {}, {}, {}
 	if setStage then setStage('indexing existing manifest entries') end
 	for _, photo in ipairs(existing) do
-		if type(photo) == 'table' then known[tostring(photo.id or '')] = true end
+		if type(photo) == 'table' then
+			local id = tostring(photo.id or '')
+			known[id] = true
+			existingById[id] = photo
+		end
 	end
 	if setStage then setStage('indexing manifest updates') end
 	for id, photo in pairs(updates or {}) do
-		known[tostring(id)] = true
-		if type(photo) == 'table' and photo.localIdentifier then
-			updateIdsByLocalIdentifier[tostring(photo.localIdentifier)] = tostring(id)
+		local idString = tostring(id)
+		known[idString] = true
+		if type(photo) == 'table' then
+			local old = existingById[idString]
+			if old and not metadataWasChanged(old, photo) then
+				photo.metadataUpdatedAt = old.metadataUpdatedAt or old.updatedAt or photo.metadataUpdatedAt
+			else
+				photo.metadataUpdatedAt = photo.metadataUpdatedAt or photo.updatedAt or nowIso8601()
+			end
+			if photo.localIdentifier then
+				updateIdsByLocalIdentifier[tostring(photo.localIdentifier)] = idString
+			end
 		end
 	end
 	local order = {}
@@ -1017,23 +1045,13 @@ local function validateVariantSelection(service, settings)
 	end
 end
 
-local function metadataWasChanged(old, new)
-	for _, key in ipairs({ 'title', 'description', 'keywords', 'dateTaken', 'creator', 'copyright',
-		'dateCreated', 'cameraModel', 'lens', 'focalLength', 'aperture', 'shutterSpeed', 'isoSpeedRating' }) do
-		local left, right = old[key], new[key]
-		if type(left) == 'table' or type(right) == 'table' then
-			if require('Json').encode(left) ~= require('Json').encode(right) then return true end
-		elseif left ~= right then
-			return true
-		end
-	end
-	return false
-end
-
 local function refreshedManifestPhoto(photo, remoteId, settings, old)
 	local item = manifestPhoto(photo, remoteId, settings, old and old.variants or {})
 	if old then
-		if not metadataWasChanged(old, item) then item.updatedAt = old.updatedAt or item.updatedAt end
+		if not metadataWasChanged(old, item) then
+			item.updatedAt = old.updatedAt or item.updatedAt
+			item.metadataUpdatedAt = old.metadataUpdatedAt or old.updatedAt or item.metadataUpdatedAt
+		end
 	end
 	return item
 end
